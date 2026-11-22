@@ -182,8 +182,6 @@ function renderNumberStep(player, { forced = false } = {}) {
   let editing = !existing;
 
   const paint = () => {
-    if (!isCurrent()) return;
-    freshness.hidden = !(stale || view.stale);
     const confirming = Boolean(existing) && !editing;
 
     app.innerHTML = `<div class="pick pick--num">
