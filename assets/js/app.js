@@ -449,22 +449,24 @@ function renderShell() {
   shellReady = true;
 
   app.innerHTML = `<div class="shell">
-    <header class="shell__header">
-      <div class="bar">
-        <a class="bar__brand" href="${href('inicio')}" aria-label="BaitersTracker, inicio">${WORDMARK}</a>
-        <nav class="topnav" aria-label="Secciones">
-          ${NAV.map((n) => `<a class="topnav__item" data-nav="${n.key}" href="${href(n.key)}">${n.label}</a>`).join('')}
-        </nav>
-        ${meChip()}
-        <button class="bar__out" type="button" data-out>Salir</button>
-      </div>
-    </header>
+    <div class="shell__scroll">
+      <header class="shell__header">
+        <div class="bar">
+          <a class="bar__brand" href="${href('inicio')}" aria-label="BaitersTracker, inicio">${WORDMARK}</a>
+          <nav class="topnav" aria-label="Secciones">
+            ${NAV.map((n) => `<a class="topnav__item" data-nav="${n.key}" href="${href(n.key)}">${n.label}</a>`).join('')}
+          </nav>
+          ${meChip()}
+          <button class="bar__out" type="button" data-out>Salir</button>
+        </div>
+      </header>
 
-    <aside class="freshness" id="freshness" hidden>
-      <span role="status">Ves datos anteriores. No se han podido actualizar.</span>
-      <button class="btn btn--ghost btn--sm" id="retryFreshness" type="button">Reintentar</button>
-    </aside>
-    <main id="view" class="viewHost"></main>
+      <aside class="freshness" id="freshness" hidden>
+        <span role="status">Ves datos anteriores. No se han podido actualizar.</span>
+        <button class="btn btn--ghost btn--sm" id="retryFreshness" type="button">Reintentar</button>
+      </aside>
+      <main id="view" class="viewHost"></main>
+    </div>
 
     <nav class="dock" aria-label="Navegación">
       ${NAV.map((n) => `<a class="dock__item" data-nav="${n.key}" href="${href(n.key)}">
@@ -619,7 +621,10 @@ async function renderRoute({ animate = true, scroll = true, transition = false }
     } catch (err) {
       console.error(err);
     }
-    if (scroll) window.scrollTo(0, 0);
+    if (scroll) {
+      host.parentElement.scrollTop = 0;
+      window.scrollTo(0, 0);
+    }
   };
 
   if (!isCurrent()) return;

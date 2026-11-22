@@ -327,13 +327,26 @@
   display: none;
 }
 
+/* El menú ocupa su propia fila para que Safari no lo desplace al hacer scroll. */
+@media (max-width: 899px) {
+  .shell {
+    display: grid;
+    grid-template-rows: minmax(0, 1fr) auto;
+    height: 100dvh;
+  }
+
+  .shell__scroll {
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+  }
+
+  body.is-locked .shell__scroll {
+    overflow-y: hidden;
+  }
+}
+
 /* Menú inferior en móvil */
 .dock {
-  position: fixed;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 45;
   display: grid;
   grid-auto-flow: column;
   grid-auto-columns: 1fr;
@@ -366,7 +379,7 @@
 .view {
   max-width: var(--content);
   margin: 0 auto;
-  padding: 20px var(--pad) calc(94px + env(safe-area-inset-bottom));
+  padding: 20px var(--pad) 32px;
 }
 
 .pagehead {
