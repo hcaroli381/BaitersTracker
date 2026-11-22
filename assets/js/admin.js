@@ -385,6 +385,7 @@ function matchesTab(matches) {
               </span>
             </div>
             <div class="adminrow__actions">
+              <button class="iconbtn" type="button" data-mact="goals">Goles</button>
               <button class="iconbtn" type="button" data-mact="lineup">Alineación</button>
               <button class="iconbtn" type="button" data-mact="cut">¿Cambio de equipo?</button>
               <button class="iconbtn" type="button" data-mact="votes">Votos</button>
@@ -421,6 +422,9 @@ function mountMatches(root) {
     if (!match) return;
 
     switch (btn.dataset.mact) {
+      case 'goals':
+        openLineup(match, { goalsOnly: true });
+        break;
       case 'lineup':
         openLineup(match);
         break;
@@ -602,15 +606,16 @@ async function openLineup(match, opts = {}) {
   let savingGoal = false;
   let goalRefreshFailed = false;
   let askSplit = Boolean(opts.askSplit);
+  const goalsOnly = Boolean(opts.goalsOnly);
 
   const s = sheet({
-    title: 'Alineación',
+    title: goalsOnly ? 'Goles' : 'Alineación',
     subtitle: longDate(match.played_on),
     body: '<p class="hint">Cargando…</p>',
     actions: [
-      { label: 'Cerrar', variant: 'btn--ghost', onClick: () => s.close() },
+      ...(!goalsOnly ? [{ label: 'Cerrar', variant: 'btn--ghost', onClick: () => s.close() }] : []),
       {
-        label: 'Guardar y cerrar',
+        label: goalsOnly ? 'Listo' : 'Guardar y cerrar',
         variant: 'btn--acid',
         onClick: () => {
           if (savingGoal || goalRefreshFailed) return;
@@ -619,7 +624,7 @@ async function openLineup(match, opts = {}) {
             return;
           }
           s.close();
-          toast('Alineación guardada');
+          if (!goalsOnly) toast('Alineación guardada');
           rerenderAdmin();
         },
       },
@@ -697,6 +702,37 @@ async function openLineup(match, opts = {}) {
               .join('')}
           </div>`
         : '';
+
+    if (goalsOnly) {
+      const teams = ['A', 'B'].map((team) => {
+        const scorers = detail.lineup
+          .map((row) => ({ player: playerById(row.player_id), stint: idx.get(`${row.player_id}:${current}`) }))
+          .filter(({ player, stint }) => player && stint?.team === team);
+        return `<section>
+          <h3 class="subhead">${teamName(team)}</h3>
+          ${scorers.length ? `<ul class="lineupEdit">${scorers.map(({ player, stint }) => `
+            <li class="lineupEdit__row" data-player="${esc(player.id)}">
+              <span class="lineupEdit__name">${esc(player.name)}${total > 1 ? `<b>${totalGoals(player.id)} total</b>` : ''}</span>
+              <span class="lineupEdit__ctrl">
+                ${canEditGoals ? `<button class="btn btn--ghost" type="button" data-goal-step="-1"
+                  aria-label="${esc(`Quitar un gol a ${player.name}`)}"${stint.goals <= 0 ? ' disabled' : ''}>−</button>` : ''}
+                <strong aria-label="${esc(`Goles de ${player.name}`)}">${stint.goals}</strong>
+                ${canEditGoals ? `<button class="btn btn--ghost" type="button" data-goal-step="1"
+                  aria-label="${esc(`Sumar un gol a ${player.name}`)}"${stint.goals >= 2147483647 ? ' disabled' : ''}>+</button>` : ''}
+              </span>
+            </li>`).join('')}</ul>` : '<p class="hint">Sin jugadores en este tramo.</p>'}
+        </section>`;
+      });
+      sheetBody.innerHTML = `
+        <h2 class="subhead" role="status">${hasMatchResult(summary) && canEditGoals
+          ? `Oscuros ${num(summary.goals_a, 0)}–${num(summary.goals_b, 0)} Claros`
+          : 'Marcador pendiente'}</h2>
+        <p class="hint">${canEditGoals ? 'Pulsa + o − para guardar un gol al momento.'
+          : `Podrás anotar los goles el ${esc(voteOpensLabel(summary))}.`}</p>
+        ${tabs}
+        ${teams.join('')}`;
+      return;
+    }
 
     const rows = players
       .map((p) => {
@@ -839,6 +875,20 @@ async function openLineup(match, opts = {}) {
       return;
     }
 
+    const goalStep = ev.target.closest('[data-goal-step]');
+    if (goalStep && goalsOnly && !msUntilVotesOpen(detail.summary)) {
+      const playerId = goalStep.closest('.lineupEdit__row').dataset.player;
+      const stint = stintIndex().get(`${playerId}:${current}`);
+      if (!stint) return;
+      await saveLineupChange('admin_set_goals', playerId, {
+        p_goals: stint.goals + Number(goalStep.dataset.goalStep),
+      });
+      sheetBody.querySelector(
+        `[data-player="${CSS.escape(playerId)}"] [data-goal-step="${goalStep.dataset.goalStep}"]:enabled`
+      )?.focus({ preventScroll: true });
+      return;
+    }
+
     const teamBtn = ev.target.closest('[data-team]');
     if (!teamBtn) return;
     const playerId = teamBtn.closest('.lineupEdit__row').dataset.player;
@@ -881,7 +931,9 @@ async function openLineup(match, opts = {}) {
       toast(errorMessage(e), 'error');
     } finally {
       try {
+        const scrollTop = sheetBody.scrollTop;
         await reload();
+        sheetBody.scrollTop = scrollTop;
         if (saved && params.p_team) {
           const row = sheetBody.querySelector(`.lineupEdit__row[data-player="${CSS.escape(playerId)}"]`);
           row?.querySelector('.is-on[data-team] .lineupEdit__team-symbol')?.classList.add('lineupEdit__team-symbol--added');
