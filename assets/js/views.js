@@ -27,6 +27,7 @@ import {
   voteOpensDate,
 } from './core.js';
 import { hasMatchResult } from './rules.js';
+import { matchChronicle } from './chronicles.js';
 import {
   sortedBy,
   rawValue,
@@ -661,7 +662,7 @@ function cutsBlock(detail) {
     <p class="hint">Cada tramo cuenta como un resultado para quien lo jugó. La nota y el MVP son del partido.</p>`;
 }
 
-export async function matchView(id) {
+export async function matchView(id, showChronicle = false) {
   const detail = await matchDetail(id);
 
   if (!detail) {
@@ -677,8 +678,18 @@ export async function matchView(id) {
   const status = matchStatus(summary, new Date());
   const open = status === 'Votación abierta';
   const waiting = summary.status === 'open' && !open;
+  const hasChronicleTab = summary.status === 'closed' && hasMatchResult(summary);
+  const readingChronicle = hasChronicleTab && showChronicle;
+  const chronicle = readingChronicle ? await matchChronicle(summary.id) : '';
   const prog = voteProgress(detail);
   const pct = prog && prog.total ? Math.round((prog.done / prog.total) * 100) : 0;
+
+  const tabs = hasChronicleTab
+    ? `<nav class="seg match-tabs" aria-label="Ficha del partido">
+        <a class="seg__btn${readingChronicle ? '' : ' is-on'}" href="${href('partidos', summary.id)}"${readingChronicle ? '' : ' aria-current="page"'}>Resumen</a>
+        <a class="seg__btn${readingChronicle ? ' is-on' : ''}" href="${href('cronica', summary.id)}"${readingChronicle ? ' aria-current="page"' : ''}>Crónica</a>
+      </nav>`
+    : '';
 
   const html = `<div class="view">
     <a class="back" href="${href('partidos')}">Partidos</a>
@@ -701,7 +712,8 @@ export async function matchView(id) {
           : ''
       }
     </section>
-
+    ${tabs}
+    ${readingChronicle ? chronicle : `
     ${
       waiting
         ? `<p class="notice">La votación abre el ${esc(voteOpensLabel(summary))}. Hasta entonces no se puede votar; los equipos sí se pueden tocar.</p>`
@@ -736,7 +748,7 @@ export async function matchView(id) {
            }
            ${!hasMatchResult(summary) || msUntilVotesOpen(summary) ? '' : cutsBlock(detail)}`
         : empty('Sin alineación', 'El admin todavía no ha publicado quién juega este partido.')
-    }
+    }`}
   </div>`;
 
   return {

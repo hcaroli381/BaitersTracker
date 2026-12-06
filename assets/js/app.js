@@ -1,7 +1,7 @@
 import { isConfigured, getConfig } from './config.js';
 import { state, esc, pad2, photoBlock, avatar, toast, errorMessage, parseRoute, href } from './core.js';
 import { signIn, signOut, session, loadCore, whoAmI, claimPlayer, takenNumbers, playerById, subscribeLive } from './data.js';
-import { home, ranking, matches, matchView, playerView, squad } from './views.js';
+import { home, ranking, matches, matchView, playerView, squad } from './views.js?v=cronicas';
 import { adminView } from './admin.js';
 
 const app = document.getElementById('app');
@@ -537,6 +537,7 @@ async function renderRoute({ animate = true, scroll = true, transition = false }
     const active =
       a.dataset.nav === route.name ||
       (route.name === 'jugador' && a.dataset.nav === 'plantilla') ||
+      (route.name === 'cronica' && a.dataset.nav === 'partidos') ||
       (route.name === 'inicio' && a.dataset.nav === 'inicio');
     a.classList.toggle('is-on', active);
     if (active) a.setAttribute('aria-current', 'page');
@@ -570,6 +571,9 @@ async function renderRoute({ animate = true, scroll = true, transition = false }
         break;
       case 'partidos':
         view = route.id ? await matchView(route.id) : await matches();
+        break;
+      case 'cronica':
+        view = route.id ? await matchView(route.id, true) : await matches();
         break;
       case 'jugador':
         view = route.id ? await playerView(route.id) : await squad();
