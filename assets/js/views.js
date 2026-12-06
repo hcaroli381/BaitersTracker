@@ -416,18 +416,18 @@ const SORTS = [
   { key: 'mvps', label: 'MVP', unit: 'MVP', dir: 'desc' },
   { key: 'wins', label: 'Victorias', unit: 'victorias', dir: 'desc' },
   { key: 'rating', label: 'Nota media', unit: 'de media', dir: 'desc' },
-  { key: 'conceded', label: 'Menos encajados', unit: 'por partido', dir: 'asc' },
+  { key: 'goals_per_match', label: 'Goles por partido', unit: 'goles por partido', dir: 'desc' },
 ];
 
 function sortText(player, key) {
   const v = rawValue(player, key);
   if (v == null) return '–';
-  if (key === 'rating' || key === 'conceded') return v.toFixed(2).replace('.', ',');
+  if (key === 'rating' || key === 'goals_per_match') return v.toFixed(2).replace('.', ',');
   return String(v);
 }
 
 function boardHTML(key, dir) {
-  const needsData = key === 'rating' || key === 'conceded';
+  const needsData = key === 'rating' || key === 'goals_per_match';
   const rows = sortedBy(key, dir).filter((p) => p.stats?.played > 0 && (!needsData || rawValue(p, key) != null));
   if (!rows.length) {
     return empty(

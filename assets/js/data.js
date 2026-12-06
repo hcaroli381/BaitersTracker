@@ -98,8 +98,8 @@ export function rawValue(player, key) {
       return s.wins ?? 0;
     case 'rating':
       return s.avg_rating == null ? null : Number(s.avg_rating);
-    case 'conceded':
-      return s.conceded_pm == null ? null : Number(s.conceded_pm);
+    case 'goals_per_match':
+      return s.played > 0 ? (s.goals ?? 0) / s.played : null;
     default:
       return 0;
   }
