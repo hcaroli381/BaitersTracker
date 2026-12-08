@@ -60,7 +60,7 @@ Dirección de arte: **Dark Editorial** — carbón, blanco roto y verde ácido, 
 - **Perfil** — foto grande, histórico de estadísticas, evolución de la nota y partidos jugados.
 - **Admin** — jugadores (alta por nombre, renombrar, activar, liberar móvil, corregir dorsal, borrar),
   fotografías, partidos (crear, fecha, estado, alineación con equipos y goles, y **votos**: ver, cambiar
-  o quitar) y ajustes (autovoto, contraseña de admin).
+  o quitar), papelera de partidos y ajustes (autovoto, contraseña de admin).
 - **Enlace de vinculación** — `#/vincular/<id>` abre directamente la pantalla de dorsal de ese jugador, esté o no
   vinculado a otro móvil (si ya lo estaba, el vínculo se mueve a quien abra el enlace). Se obtiene el id en
   Supabase (tabla `players`). Quien tenga el enlace puede entrar como ese jugador, así que envíalo solo a su dueño.
@@ -109,6 +109,16 @@ llamando a la API a mano; la interfaz solo la explica:
 
 El admin puede corregir día y hora desde **Admin → Partidos → Fecha y hora**; mover el día conserva la
 hora. Si un partido antiguo no tiene hora, cuenta como las 21:00 de su día.
+
+Mientras la votación está abierta se pueden ver los votantes y el recuento de cada jugador.
+Las notas individuales y las medias se publican al cerrar la votación.
+
+## Papelera de partidos
+
+Desde **Admin → Partidos → Más opciones → Mover a la papelera**, escribe `BORRAR` para confirmar.
+El partido desaparece de la lista y de las estadísticas. La papelera conserva cada borrado con su
+alineación, goles, tramos, votos, desempates y crónica. **Restaurar** recupera los datos y el estado
+que tenía la votación. La copia permanece en el historial de la papelera.
 
 ---
 
@@ -160,8 +170,7 @@ la estética: solo mueve lo que ya hay.
 
 ## Migraciones
 
-El esquema se aplica a mano en **Supabase → SQL Editor**, en este orden (son idempotentes, se pueden
-repetir):
+El esquema se puede aplicar en **Supabase → SQL Editor** en este orden:
 
 1. `supabase/migrations/20261105_01_vote_window.sql`
 2. `supabase/migrations/20261105_02_team_splits.sql`
@@ -172,6 +181,10 @@ repetir):
 7. `supabase/migrations/20261106_07_device_hash_consistency.sql`
 8. `supabase/migrations/20261109_08_segment_results.sql`
 9. `supabase/migrations/20261109_09_free_claim.sql`
+10. `supabase/migrations/20261119_10_goal_window.sql`
+11. `supabase/migrations/20261119_11_recorded_results.sql`
+12. `supabase/migrations/20261206_12_match_chronicles.sql`
+13. `supabase/migrations/20261208135543_match_archive_and_vote_privacy.sql`
 
 ---
 

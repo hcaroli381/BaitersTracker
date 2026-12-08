@@ -6,6 +6,7 @@ import {
   rating,
   longDate,
   dateParts,
+  dateTimeLabel,
   todayISO,
   photoBlock,
   initials,
@@ -34,7 +35,7 @@ import {
   playerById,
   loadMatchVotes,
   loadMatchPlayerIds,
-} from './data.js';
+} from './data.js?v=papelera';
 
 let tab = 'jugadores';
 
@@ -367,6 +368,8 @@ function matchesTab(matches) {
       <p class="hint">La votación abre una hora después de la hora de inicio. Los equipos se pueden poner antes, durante o después del partido.</p>
     </form>
 
+    <p><button class="btn btn--ghost" type="button" data-match-trash>Papelera de partidos</button></p>
+
     <ul class="adminlist">
       ${matches
         .map((m) => {
@@ -380,7 +383,7 @@ function matchesTab(matches) {
                 <span class="chip ${m.status === 'open' ? 'chip--acid' : 'chip--dim'}">${m.status === 'open' ? 'Abierto' : 'Cerrado'}</span>
                 <span class="chip chip--dim">${esc(kick ? timeLabel(kick) : 'sin hora')}</span>
                 ${m.segments > 1 ? `<span class="chip chip--warn">${m.segments} tramos</span>` : ''}
-                <span class="chip ${openVotes ? 'chip--acid' : 'chip--warn'}">${openVotes ? 'Votación abierta' : `Vota ${esc(voteOpensLabel(m))}`}</span>
+                ${m.status === 'open' ? `<span class="chip ${openVotes ? 'chip--acid' : 'chip--warn'}">${openVotes ? 'Votación abierta' : `Vota ${esc(voteOpensLabel(m))}`}</span>` : ''}
                 <span class="meta">${esc(longDate(m.played_on))}</span>
               </span>
             </div>
@@ -389,9 +392,8 @@ function matchesTab(matches) {
               <button class="iconbtn" type="button" data-mact="lineup">Alineación</button>
               <button class="iconbtn" type="button" data-mact="cut">¿Cambio de equipo?</button>
               <button class="iconbtn" type="button" data-mact="votes">Votos</button>
-              <button class="iconbtn" type="button" data-mact="status">${m.status === 'open' ? 'Cerrar' : 'Reabrir'}</button>
-              <button class="iconbtn" type="button" data-mact="date">Fecha y hora</button>
-              <button class="iconbtn iconbtn--danger" type="button" data-mact="delete">Borrar</button>
+              <button class="iconbtn" type="button" data-mact="status">${m.status === 'open' ? 'Cerrar votación' : 'Reabrir votación'}</button>
+              <button class="iconbtn" type="button" data-mact="options">Más opciones</button>
             </div>
           </li>`;
         })
@@ -400,6 +402,7 @@ function matchesTab(matches) {
 }
 
 function mountMatches(root) {
+  root.querySelector('[data-match-trash]')?.addEventListener('click', openMatchTrash);
   root.querySelector('#newMatch')?.addEventListener('submit', async (ev) => {
     ev.preventDefault();
     const date = ev.target.date.value;
@@ -441,18 +444,119 @@ function mountMatches(root) {
           p_status: match.status === 'open' ? 'closed' : 'open',
         });
         break;
-      case 'date':
-        askSchedule(match);
-        break;
-      case 'delete':
-        confirmAction('Eliminar partido', 'Se borrarán alineaciones, goles y votos de ese partido.', () =>
-          guard('admin_delete_match', { p_pw: adminPassword(), p_match: match.id })
-        );
+      case 'options':
+        openMatchOptions(match);
         break;
       default:
         break;
     }
   });
+}
+
+function openMatchOptions(match) {
+  sheet({
+    title: 'Opciones del partido',
+    subtitle: longDate(match.played_on),
+    actions: [
+      { label: 'Fecha y hora', onClick: () => askSchedule(match) },
+      { label: 'Mover a la papelera', variant: 'btn--danger', onClick: () => confirmArchive(match) },
+    ],
+  });
+}
+
+function archiveMatchLabel(match) {
+  const kickoff = match.kickoff_at ? timeLabel(match.kickoff_at) : '';
+  return [longDate(match.played_on), kickoff].filter(Boolean).join(' · ');
+}
+
+function confirmArchive(match) {
+  const s = sheet({
+    title: 'Mover partido a la papelera',
+    subtitle: archiveMatchLabel(match),
+    body: `<p class="hint">El partido saldrá del historial y de la tabla. Podrás restaurarlo desde la papelera con sus goles y votos.</p>
+      <label class="field"><span class="field__label">Escribe BORRAR para confirmar</span>
+      <input class="input" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>`,
+    actions: [
+      { label: 'Cancelar', onClick: () => s.close() },
+      {
+        id: 'archive',
+        label: 'Mover a la papelera',
+        variant: 'btn--danger',
+        disabled: true,
+        async onClick() {
+          const confirmation = input.value.trim();
+          if (confirmation !== 'BORRAR' || input.disabled) return;
+          input.disabled = true;
+          submit.disabled = true;
+          try {
+            await adminRpc('admin_archive_match', {
+              p_pw: adminPassword(),
+              p_match: match.id,
+              p_confirmation: confirmation,
+            });
+            s.close();
+            toast('Partido guardado en la papelera');
+            rerenderAdmin();
+          } catch (e) {
+            input.disabled = false;
+            submit.disabled = false;
+            toast(errorMessage(e), 'error');
+          }
+        },
+      },
+    ],
+  });
+  const input = s.el.querySelector('input');
+  const submit = s.action('archive');
+  input.addEventListener('input', () => { submit.disabled = input.value.trim() !== 'BORRAR'; });
+}
+
+async function openMatchTrash() {
+  const s = sheet({
+    title: 'Papelera de partidos',
+    body: '<p class="hint">Cargando papelera…</p>',
+    actions: [{ label: 'Cerrar', onClick: () => s.close() }],
+  });
+  const body = s.el.querySelector('.sheet__body');
+  try {
+    const copies = await adminRpc('admin_list_deleted_matches', { p_pw: adminPassword() });
+    if (!copies.length) {
+      body.innerHTML = '<p class="hint">La papelera está vacía.</p>';
+      return;
+    }
+    body.innerHTML = `<ul class="adminlist">${copies.map((copy) => `<li class="adminrow">
+      <div class="adminrow__who">
+        <span class="adminrow__name">${esc(archiveMatchLabel(copy))}</span>
+        <span class="adminrow__meta">${copy.result_recorded ? `Oscuros ${num(copy.goals_a, 0)}–${num(copy.goals_b, 0)} Claros · ` : ''}
+          ${esc(plural(copy.votes_count, 'voto', 'votos'))}</span>
+        <span class="meta">Borrado el ${esc(dateTimeLabel(copy.deleted_at))}</span>
+      </div>
+      <div class="adminrow__actions">
+        ${copy.restored_at ? '<span class="chip chip--dim">Restaurado</span>'
+          : `<button class="iconbtn" type="button" data-restore="${esc(copy.archive_id)}">Restaurar</button>`}
+      </div>
+    </li>`).join('')}</ul>`;
+
+    body.addEventListener('click', async (event) => {
+      const button = event.target.closest('[data-restore]');
+      if (!button || button.disabled) return;
+      button.disabled = true;
+      try {
+        await adminRpc('admin_restore_match', { p_pw: adminPassword(), p_archive: button.dataset.restore });
+        const status = document.createElement('span');
+        status.className = 'chip chip--dim';
+        status.textContent = 'Restaurado';
+        button.replaceWith(status);
+        toast('Partido restaurado con sus votos');
+        rerenderAdmin();
+      } catch (e) {
+        button.disabled = false;
+        toast(errorMessage(e), 'error');
+      }
+    });
+  } catch (e) {
+    body.innerHTML = `<p class="formerr">${esc(errorMessage(e))}</p>`;
+  }
 }
 
 /**
@@ -488,7 +592,7 @@ async function openVotes(match) {
       (v) => `<li class="adminrow" data-vote="${esc(v.id)}">
         <div class="adminrow__who">
           <span class="adminrow__name">${esc(name(v.voter_id))} → ${esc(name(v.target_id))}</span>
-          <span class="adminrow__meta"><span class="chip chip--acid">${esc(String(v.score))}</span></span>
+          ${v.score != null ? `<span class="adminrow__meta"><span class="chip chip--acid">${esc(String(v.score))}</span></span>` : ''}
         </div>
         <div class="adminrow__actions">
           <button class="iconbtn iconbtn--danger" type="button" data-vact="delete">Quitar</button>
@@ -498,6 +602,9 @@ async function openVotes(match) {
     .join('');
 
   const body = `
+    ${match.status === 'open' || votes.some((vote) => vote.score == null)
+      ? '<p class="hint">Las notas se muestran al cerrar la votación.</p>'
+      : ''}
     <ul class="adminlist">${rows || '<li class="hint">Aún no hay votos en este partido.</li>'}</ul>
     <form class="adminform" id="voteForm">
       <h2 class="subhead">Poner o cambiar un voto</h2>
@@ -597,7 +704,7 @@ function askSchedule(match) {
  */
 async function openLineup(match, opts = {}) {
   const pw = adminPassword();
-  const { matchDetail } = await import('./data.js');
+  const { matchDetail } = await import('./data.js?v=papelera');
   let detail = null;
   let current = 1;
   let selectedTeam = 'A';

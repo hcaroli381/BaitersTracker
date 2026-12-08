@@ -149,7 +149,7 @@ export function switchedPlayers(rows) {
 export function voteSummary(votes) {
   const acc = new Map();
   (votes || []).forEach((v) => {
-    if (!v || !v.target_id) return;
+    if (!v?.target_id || v.score == null) return;
     const score = Number(v.score);
     if (!Number.isFinite(score)) return;
     const entry = acc.get(v.target_id) || { total: 0, count: 0 };

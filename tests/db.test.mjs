@@ -36,6 +36,8 @@ const MIGRATIONS = [
   'supabase/migrations/20261119_11_recorded_results.sql',
 ];
 
+const CHRONICLES = 'supabase/migrations/20261206_12_match_chronicles.sql';
+const MATCH_ARCHIVE = 'supabase/migrations/20261208135543_match_archive_and_vote_privacy.sql';
 const ADMIN = 'admin';
 
 /** Base de datos nueva, con el esquema y las migraciones aplicadas. */
@@ -45,6 +47,9 @@ async function freshDb() {
   for (const file of MIGRATIONS) {
     await db.exec(await readFile(join(ROOT, file), 'utf8'));
   }
+  await db.exec(await readFile(join(ROOT, CHRONICLES), 'utf8'));
+  await db.exec(await readFile(join(ROOT, MATCH_ARCHIVE), 'utf8'));
+  await db.exec(`grant select on public.players, public.matches, public.appearances, public.votes to authenticated`);
   await db.exec(`insert into private.admin (id, pw_hash) values (1, 'plain:${ADMIN}')`);
   return db;
 }
@@ -473,10 +478,9 @@ test('quien solo jugó el segundo tramo también vota y también recibe notas', 
     `select team, goals, avg_score, votes from public.player_match where match_id = $1 and player_id = $2`,
     [match, tarde]
   );
-  // avg_score es numeric: Postgres lo devuelve como texto ('7.00').
   assert.equal(pm.rows[0].team, 'A');
   assert.equal(pm.rows[0].goals, 0);
-  assert.equal(Number(pm.rows[0].avg_score), 7);
+  assert.equal(pm.rows[0].avg_score, null);
   assert.equal(pm.rows[0].votes, 1);
 
   // Y Tarde puede votar a los demás.
@@ -535,6 +539,7 @@ test('las migraciones se pueden aplicar dos veces sin romper nada', async () => 
   for (const file of MIGRATIONS) {
     await db.exec(await readFile(join(ROOT, file), 'utf8'));
   }
+  await db.exec(await readFile(join(ROOT, MATCH_ARCHIVE), 'utf8'));
   const stats = await db.query(`select count(*)::int as n from public.player_stats`);
   assert.equal(stats.rows[0].n, 0);
   const views = await db.query(
@@ -890,4 +895,89 @@ test('me reconoce al móvil con la huella nueva y con la antigua', async () => {
   const voter = await db.query(`select voter_id from public.votes where match_id = $1`, [match]);
   assert.equal(voter.rows[0].voter_id, bruno);
   await db.close();
+});
+
+test('la votación abierta muestra quién votó y el recuento, con todas las notas ocultas', async () => {
+  const { db, match, players } = await splitScenario();
+  try {
+    await db.query('select public.cast_vote($1,$2,$3,8::smallint)', ['tok-Ana', match, players.Bruno]);
+
+    const readAsMember = (sql, params = [match]) => db.transaction(async (tx) => {
+      await tx.exec('set local role authenticated');
+      return (await tx.query(sql, params)).rows;
+    });
+
+    assert.deepEqual(await readAsMember(
+      'select voter_id, target_id, score from public.match_votes where match_id = $1'
+    ), [{ voter_id: players.Ana, target_id: players.Bruno, score: null }]);
+    assert.deepEqual(await readAsMember('select score from public.votes where match_id = $1'), []);
+    assert.deepEqual(await readAsMember(
+      'select votes_count from public.match_summary where id = $1'
+    ), [{ votes_count: 1 }]);
+    assert.deepEqual(await readAsMember(
+      'select avg_score, votes from public.player_match where match_id = $1 and player_id = $2',
+      [match, players.Bruno]
+    ), [{ avg_score: null, votes: 1 }]);
+    assert.deepEqual(await readAsMember(
+      'select avg_rating from public.player_stats where id = $1', [players.Bruno]
+    ), [{ avg_rating: null }]);
+    assert.deepEqual(await readAsMember('select match_id from public.vote_activity where match_id = $1'), [{ match_id: match }]);
+
+    await db.query("select public.admin_set_match_status($1,$2,'closed')", [ADMIN, match]);
+    assert.deepEqual(await readAsMember('select score from public.match_votes where match_id = $1'), [{ score: 8 }]);
+    assert.deepEqual(await readAsMember('select score from public.votes where match_id = $1'), [{ score: 8 }]);
+    await db.query("select public.admin_set_match_status($1,$2,'open')", [ADMIN, match]);
+    assert.deepEqual(await readAsMember('select score from public.match_votes where match_id = $1'), [{ score: null }]);
+  } finally {
+    await db.close();
+  }
+});
+
+test('la papelera exige confirmación y recupera el partido con todos sus datos', async () => {
+  const { db, match, players } = await splitScenario();
+  try {
+    await db.query('select public.admin_set_goals($1,$2,$3,3)', [ADMIN, match, players.Ana]);
+    await db.query('select public.cast_vote($1,$2,$3,9::smallint)', ['tok-Ana', match, players.Bruno]);
+    await db.query("select public.admin_set_match_status($1,$2,'closed')", [ADMIN, match]);
+    await db.query(
+      "insert into public.mvp_tie_votes (match_id, voter_id, target_id, candidate_key) values ($1,$2,$3,'empate')",
+      [match, players.Ana, players.Bruno]
+    );
+    await db.query("insert into public.match_chronicles values ($1,'Crónica','Intro','[]')", [match]);
+
+    const snapshot = () => db.query(`
+      select
+        (select to_jsonb(m) from public.matches m where id = $1) as match,
+        (select jsonb_agg(a order by a.segment, a.player_id) from public.appearances a where match_id = $1) as lineup,
+        (select jsonb_agg(v) from public.votes v where match_id = $1) as votes,
+        (select jsonb_agg(v) from public.mvp_tie_votes v where match_id = $1) as ties,
+        (select jsonb_agg(c) from public.match_chronicles c where match_id = $1) as chronicles
+    `, [match]);
+    const original = (await snapshot()).rows[0];
+
+    await rejects(db.query('select public.admin_delete_match($1,$2)', [ADMIN, match]), /Actualiza/);
+    await rejects(db.query('select public.admin_archive_match($1,$2,$3)', [ADMIN, match, '']), /Escribe BORRAR/);
+    await assert.rejects(db.query("select public.admin_archive_match($1,$2,'BORRAR')", ['incorrecta', match]));
+    assert.deepEqual((await snapshot()).rows[0], original);
+
+    await db.query("select public.admin_archive_match($1,$2,'BORRAR')", [ADMIN, match]);
+    assert.deepEqual((await snapshot()).rows[0], { match: null, lineup: null, votes: null, ties: null, chronicles: null });
+    await assert.rejects(db.query('select * from public.admin_list_deleted_matches($1)', ['incorrecta']));
+    const { rows: [copy] } = await db.query('select * from public.admin_list_deleted_matches($1)', [ADMIN]);
+    assert.equal(copy.restored_at, null);
+    assert.equal(copy.votes_count, 1);
+    assert.equal(copy.goals_a, 3);
+
+    await db.query('select public.admin_restore_match($1,$2)', [ADMIN, copy.archive_id]);
+    assert.deepEqual((await snapshot()).rows[0], original);
+    await rejects(db.query('select public.admin_restore_match($1,$2)', [ADMIN, copy.archive_id]), /ya se restauró/);
+
+    await db.query("select public.admin_archive_match($1,$2,'BORRAR')", [ADMIN, match]);
+    const { rows: history } = await db.query('select * from public.admin_list_deleted_matches($1)', [ADMIN]);
+    assert.equal(history.length, 2);
+    assert.ok(history.find((row) => row.archive_id === copy.archive_id).restored_at);
+    assert.ok(history.find((row) => row.archive_id !== copy.archive_id && !row.restored_at));
+  } finally {
+    await db.close();
+  }
 });

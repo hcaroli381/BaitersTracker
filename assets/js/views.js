@@ -39,7 +39,7 @@ import {
   castVote,
   castMvpTieVote,
   loadCore,
-} from './data.js';
+} from './data.js?v=papelera';
 
 /* ------------------------------------------------------------------ */
 /* Piezas compartidas                                                  */
@@ -138,7 +138,7 @@ function voteStatus(detail, targetId) {
   if (meP?.can_vote === false) return { can: false, reason: 'wildcard', mine };
   if (!lineup.some((l) => l.player_id === me)) return { can: false, reason: 'notplayed', mine };
   if (me === targetId && !state.allowSelfVote) return { can: false, reason: 'self', mine };
-  if (mine != null) return { can: false, reason: 'done', mine };
+  if (myVotes.has(targetId)) return { can: false, reason: 'done', mine };
   return { can: true, reason: 'ok', mine };
 }
 
@@ -598,6 +598,7 @@ export async function matches() {
 /* ------------------------------------------------------------------ */
 
 function teamBlock(code, rows, goals, detail) {
+  const showScores = detail.summary.status === 'closed';
   const showGoals = hasMatchResult(detail.summary) && msUntilVotesOpen(detail.summary) === 0;
   const items = rows.length
     ? rows
@@ -613,11 +614,11 @@ function teamBlock(code, rows, goals, detail) {
             <span class="lrow__who">
               <b class="lrow__name">${esc(p.name)}</b>
               <span class="lrow__sub">${esc([showGoals ? plural(row.goals ?? 0, 'gol', 'goles') : '', moves].filter(Boolean).join(' · '))}</span>
-              ${st.can ? '<span class="pill pill--acid">Falta tu nota</span>' : st.mine != null ? `<span class="pill" data-vote-saved><span aria-hidden="true">✓</span> Tu nota: ${st.mine}</span>` : ''}
+              ${st.can ? '<span class="pill pill--acid">Falta tu nota</span>' : detail.myVotes.has(p.id) ? `<span class="pill" data-vote-saved><span aria-hidden="true">✓</span> ${showScores && st.mine != null ? `Tu nota: ${st.mine}` : 'Ya has votado'}</span>` : ''}
             </span>
             <span class="lrow__end">
-              ${rateBadge(row.avg_score)}
-              <span class="lrow__n">${esc(votes.length ? plural(votes.length, 'nota', 'notas') : 'sin notas')}</span>
+              ${showScores ? rateBadge(row.avg_score) : ''}
+              <span class="lrow__n">${esc(votes.length ? plural(votes.length, 'voto', 'votos') : 'sin votos')}</span>
             </span>
           </button></li>`;
         })
@@ -805,12 +806,15 @@ function openPlayerSheet(detail, row, refresh) {
   const votes = detail.votesByTarget.get(p.id) || [];
   const me = state.me;
 
-  const summary = votes.length
+  const showScores = detail.summary.status === 'closed';
+  const voteCount = plural(votes.length, 'voto recibido', 'votos recibidos');
+  const summary = votes.length && showScores
     ? `<div class="vs__sum">
         <span class="vs__avg">${rating2(row.avg_score)}</span>
-        <span class="vs__txt">de media con ${esc(plural(votes.length, 'nota', 'notas'))}</span>
+        <span class="vs__txt">${esc(voteCount)}</span>
       </div>`
-    : '<p class="hint">Todavía nadie ha votado a este jugador.</p>';
+    : `<p class="hint">${votes.length ? esc(voteCount) : 'Todavía nadie ha votado a este jugador.'}</p>
+       ${showScores ? '' : '<p class="hint">Las notas se muestran al cerrar la votación.</p>'}`;
 
   const voteBlock = st.can
     ? `<div class="vs__block">
@@ -827,7 +831,7 @@ function openPlayerSheet(detail, row, refresh) {
     : '';
 
   const voters = votes.length
-    ? `<h3 class="vs__label">Quién le ha puesto qué</h3>
+    ? `<h3 class="vs__label">${showScores ? 'Quién le ha puesto qué' : 'Quién ha votado'}</h3>
        <ul class="voters">
          ${votes
            .map((v) => {
@@ -836,7 +840,7 @@ function openPlayerSheet(detail, row, refresh) {
              return `<li class="voters__row">
                ${avatar(who, 36)}
                <span class="voters__name">${esc(who?.name || 'Jugador')}${mine ? ' <i>(tú)</i>' : ''}</span>
-               ${voteBadge(v.score)}
+               ${showScores && v.score != null ? voteBadge(v.score) : ''}
              </li>`;
            })
            .join('')}

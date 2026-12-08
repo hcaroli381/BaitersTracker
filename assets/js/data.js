@@ -7,7 +7,7 @@ import {
   segmentCount,
   scoreFromAppearances,
   voteSummary,
-} from './rules.js';
+} from './rules.js?v=papelera';
 
 /* ------------------------------------------------------------------ */
 /* Sesión                                                              */
@@ -145,7 +145,7 @@ export async function matchDetail(id) {
   const [summary, appearances, votes, mvpRow, tieVotes] = await Promise.all([
     sb().from('match_summary').select('*').eq('id', id).maybeSingle(),
     sb().from('appearances').select('player_id, segment, team, goals').eq('match_id', id),
-    sb().from('votes').select('voter_id, target_id, score').eq('match_id', id),
+    sb().from('match_votes').select('voter_id, target_id, score').eq('match_id', id),
     sb().from('match_mvp').select('*').eq('match_id', id).maybeSingle(),
     sb().from('mvp_tie_votes').select('voter_id, target_id, candidate_key').eq('match_id', id),
   ]);
@@ -154,18 +154,26 @@ export async function matchDetail(id) {
   if (votes.error) throw votes.error;
   if (!summary.data) return null;
 
+  const ballots = (votes.data || []).map((vote) =>
+    summary.data.status === 'closed' ? vote : { ...vote, score: null }
+  );
   const me = state.me;
   const myVotes = new Map();
   const votesByTarget = new Map();
-  (votes.data || []).forEach((v) => {
+  ballots.forEach((v) => {
     if (me && v.voter_id === me) myVotes.set(v.target_id, v.score);
     const list = votesByTarget.get(v.target_id) || [];
     list.push({ voter: v.voter_id, score: v.score });
     votesByTarget.set(v.target_id, list);
   });
-  votesByTarget.forEach((list) => list.sort((a, b) => b.score - a.score));
+  votesByTarget.forEach((list) =>
+    list.sort((a, b) =>
+      (b.score ?? 0) - (a.score ?? 0) ||
+      (playerById(a.voter)?.name || '').localeCompare(playerById(b.voter)?.name || '', 'es')
+    )
+  );
 
-  const scores = voteSummary(votes.data || []);
+  const scores = voteSummary(ballots);
   const rows = [...groupAppearances(appearances.data || []).values()]
     .map((entry) => ({
       ...entry,
@@ -258,7 +266,7 @@ export async function matchDetail(id) {
     segmentCount: total,
     myVotes,
     votesByTarget,
-    votes: votes.data || [],
+    votes: ballots,
     mvp: mvpInfo,
     tie,
   };
@@ -409,7 +417,7 @@ export function subscribeLive(onChange) {
     timer = setTimeout(onChange, 400);
   };
   liveChannel = sb().channel('bt-live');
-  ['votes', 'mvp_tie_votes', 'matches', 'appearances'].forEach((table) => {
+  ['vote_activity', 'mvp_tie_votes', 'matches', 'appearances'].forEach((table) => {
     liveChannel.on('postgres_changes', { event: '*', schema: 'public', table }, ping);
   });
   liveChannel.subscribe();
@@ -425,7 +433,7 @@ export async function loadMatchPlayerIds(matchId) {
 /** Votos de un partido, para la gestión de admin. */
 export async function loadMatchVotes(matchId) {
   const { data, error } = await sb()
-    .from('votes')
+    .from('match_votes')
     .select('id, voter_id, target_id, score')
     .eq('match_id', matchId);
   if (error) throw error;
