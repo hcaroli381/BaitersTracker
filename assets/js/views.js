@@ -64,6 +64,38 @@ function scoreBoard(match) {
   </div>`;
 }
 
+const BALL = `<svg class="ball" viewBox="0 0 24 24" aria-hidden="true">
+  <circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="2"/>
+  <path fill="currentColor" d="M12 7.5l4.3 3.1-1.6 5h-5.4l-1.6-5z"/>
+  <path fill="none" stroke="currentColor" stroke-width="1.6" d="M12 7.5V2.5M16.3 10.6l4.8-1.6M14.7 15.6l3 4M9.3 15.6l-3 4M7.7 10.6L2.9 9"/>
+</svg>`;
+
+/** Goleadores bajo el marcador: un balón por gol. El gol en propia sale en el equipo que lo recibe a favor. */
+function scorersBlock(detail) {
+  if (!hasMatchResult(detail.summary) || msUntilVotesOpen(detail.summary)) return '';
+  const column = (team) => {
+    const tally = (row, key, side) =>
+      row.stints.filter((s) => s.team === side).reduce((n, s) => n + (s[key] || 0), 0);
+    const rival = team === 'A' ? 'B' : 'A';
+    const scored = detail.lineup
+      .map((row) => ({ name: row.player.name, n: tally(row, 'goals', team), own: false }))
+      .filter((x) => x.n > 0)
+      .sort((a, b) => b.n - a.n || a.name.localeCompare(b.name, 'es'));
+    const gifted = detail.lineup
+      .map((row) => ({ name: row.player.name, n: tally(row, 'own_goals', rival), own: true }))
+      .filter((x) => x.n > 0);
+    return `<ul class="scorers__team" aria-label="${esc(`Goles de ${teamName(team)}`)}">${[...scored, ...gifted]
+      .map(
+        (x) => `<li class="scorers__row${x.own ? ' scorers__row--own' : ''}">
+          <span class="scorers__name">${esc(x.name)}${x.own ? ' <small>en propia</small>' : ''}</span>
+          <span class="scorers__balls" role="img" aria-label="${esc(plural(x.n, 'gol', 'goles'))}">${BALL.repeat(x.n)}</span>
+        </li>`
+      )
+      .join('')}</ul>`;
+  };
+  return `<div class="scorers">${column('A')}${column('B')}</div>`;
+}
+
 const celebratedMatches = new Set();
 
 function mvpResult(matchId, score) {
@@ -614,7 +646,8 @@ function teamBlock(code, rows, goals, detail) {
             ${avatar(p, 44)}
             <span class="lrow__who">
               <b class="lrow__name">${esc(p.name)}</b>
-              <span class="lrow__sub">${esc([showGoals ? plural(row.goals ?? 0, 'gol', 'goles') : '', showGoals && row.own_goals ? `${row.own_goals} en propia` : '', moves].filter(Boolean).join(' · '))}</span>
+              <span class="lrow__sub">${esc([showGoals && row.goals ? plural(row.goals, 'gol', 'goles') : '', moves].filter(Boolean).join(' · '))}</span>
+              ${showGoals && row.own_goals ? `<span class="lrow__sub lrow__own">${esc(plural(row.own_goals, 'gol', 'goles'))} en propia puerta</span>` : ''}
               ${st.can ? '<span class="pill pill--acid">Falta tu nota</span>' : detail.myVotes.has(p.id) ? `<span class="pill" data-vote-saved><span aria-hidden="true">✓</span> ${showScores && st.mine != null ? `Tu nota: ${st.mine}` : 'Ya has votado'}</span>` : ''}
             </span>
             <span class="lrow__end">
@@ -702,6 +735,7 @@ export async function matchView(id, showChronicle = false) {
         ${open ? '<span class="pill pill--acid" data-voting-open>Votación abierta</span>' : pill(status)}
       </div>
       ${scoreBoard(summary)}
+      ${scorersBlock(detail)}
       ${
         mvp
           ? `<a class="mvp" href="${href('jugador', mvp.player.id)}">

@@ -1,7 +1,7 @@
 import { isConfigured, getConfig } from './config.js';
 import { state, esc, pad2, photoBlock, avatar, toast, errorMessage, parseRoute, href } from './core.js';
 import { signIn, signOut, session, loadCore, whoAmI, claimPlayer, takenNumbers, playerById, subscribeLive } from './data.js?v=papelera';
-import { home, ranking, matches, matchView, playerView, squad } from './views.js?v=papelera';
+import { home, ranking, matches, matchView, playerView, squad } from './views.js?v=goleadores';
 import { adminView } from './admin.js?v=papelera';
 
 const app = document.getElementById('app');

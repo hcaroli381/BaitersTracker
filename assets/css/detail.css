@@ -725,3 +725,58 @@
 .chronicle__list strong {
   color: var(--text);
 }
+
+/* Goleadores bajo el marcador */
+.scorers {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin: 0 0 14px;
+  padding: 0 4px;
+}
+
+.scorers__team {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+}
+
+.scorers__team:last-child {
+  justify-items: end;
+  text-align: right;
+}
+
+.scorers__name {
+  display: block;
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.scorers__name small {
+  color: var(--bad);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.scorers__balls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  margin-top: 3px;
+  color: var(--dim);
+}
+
+.scorers__team:last-child .scorers__balls {
+  justify-content: flex-end;
+}
+
+.scorers__row--own .scorers__balls,
+.lrow__own {
+  color: var(--bad);
+}
+
+.ball {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
