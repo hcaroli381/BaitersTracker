@@ -811,6 +811,14 @@ async function openLineup(match, opts = {}) {
         : '';
 
     if (goalsOnly) {
+      const stepper = (player, value, own) => `<span class="lineupEdit__ctrl">
+                <span class="meta">${own ? 'En propia' : 'Goles'}</span>
+                ${canEditGoals ? `<button class="btn btn--ghost" type="button" data-goal-step="-1"${own ? ' data-own' : ''}
+                  aria-label="${esc(`Quitar un gol${own ? ' en propia' : ''} a ${player.name}`)}"${value <= 0 ? ' disabled' : ''}>−</button>` : ''}
+                <strong aria-label="${esc(`Goles${own ? ' en propia' : ''} de ${player.name}`)}">${value}</strong>
+                ${canEditGoals ? `<button class="btn btn--ghost" type="button" data-goal-step="1"${own ? ' data-own' : ''}
+                  aria-label="${esc(`Sumar un gol${own ? ' en propia' : ''} a ${player.name}`)}"${value >= 2147483647 ? ' disabled' : ''}>+</button>` : ''}
+              </span>`;
       const teams = ['A', 'B'].map((team) => {
         const scorers = detail.lineup
           .map((row) => ({ player: playerById(row.player_id), stint: idx.get(`${row.player_id}:${current}`) }))
@@ -820,13 +828,8 @@ async function openLineup(match, opts = {}) {
           ${scorers.length ? `<ul class="lineupEdit">${scorers.map(({ player, stint }) => `
             <li class="lineupEdit__row" data-player="${esc(player.id)}">
               <span class="lineupEdit__name">${esc(player.name)}${total > 1 ? `<b>${totalGoals(player.id)} total</b>` : ''}</span>
-              <span class="lineupEdit__ctrl">
-                ${canEditGoals ? `<button class="btn btn--ghost" type="button" data-goal-step="-1"
-                  aria-label="${esc(`Quitar un gol a ${player.name}`)}"${stint.goals <= 0 ? ' disabled' : ''}>−</button>` : ''}
-                <strong aria-label="${esc(`Goles de ${player.name}`)}">${stint.goals}</strong>
-                ${canEditGoals ? `<button class="btn btn--ghost" type="button" data-goal-step="1"
-                  aria-label="${esc(`Sumar un gol a ${player.name}`)}"${stint.goals >= 2147483647 ? ' disabled' : ''}>+</button>` : ''}
-              </span>
+              ${stepper(player, stint.goals, false)}
+              ${stepper(player, stint.own_goals, true)}
             </li>`).join('')}</ul>` : '<p class="hint">Sin jugadores en este tramo.</p>'}
         </section>`;
       });
@@ -987,11 +990,12 @@ async function openLineup(match, opts = {}) {
       const playerId = goalStep.closest('.lineupEdit__row').dataset.player;
       const stint = stintIndex().get(`${playerId}:${current}`);
       if (!stint) return;
-      await saveLineupChange('admin_set_goals', playerId, {
-        p_goals: stint.goals + Number(goalStep.dataset.goalStep),
+      const own = goalStep.hasAttribute('data-own');
+      await saveLineupChange(own ? 'admin_set_own_goals' : 'admin_set_goals', playerId, {
+        p_goals: (own ? stint.own_goals : stint.goals) + Number(goalStep.dataset.goalStep),
       });
       sheetBody.querySelector(
-        `[data-player="${CSS.escape(playerId)}"] [data-goal-step="${goalStep.dataset.goalStep}"]:enabled`
+        `[data-player="${CSS.escape(playerId)}"] [data-goal-step="${goalStep.dataset.goalStep}"]${own ? '[data-own]' : ':not([data-own])'}:enabled`
       )?.focus({ preventScroll: true });
       return;
     }

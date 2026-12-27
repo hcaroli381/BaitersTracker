@@ -83,11 +83,13 @@ export function groupAppearances(rows) {
 
     let entry = byPlayer.get(row.player_id);
     if (!entry) {
-      entry = { player_id: row.player_id, segment, stints: [], goals: 0 };
+      entry = { player_id: row.player_id, segment, stints: [], goals: 0, own_goals: 0 };
       byPlayer.set(row.player_id, entry);
     }
-    entry.stints.push({ segment, team: row.team || null, goals });
+    const own_goals = Number(row.own_goals ?? 0) || 0;
+    entry.stints.push({ segment, team: row.team || null, goals, own_goals });
     entry.goals += goals;
+    entry.own_goals += own_goals;
   });
 
   byPlayer.forEach((entry) => {
@@ -119,6 +121,7 @@ export function segmentTeams(rows, segment = 1) {
 
 /**
  * Marcador: goles a favor de cada equipo sumando todos los tramos.
+ * Un gol en propia cuenta para el rival.
  * Los goles se guardan en el tramo en el que se marcaron, así que un jugador
  * que cambió de equipo aporta a cada lado lo suyo.
  */
@@ -127,8 +130,14 @@ export function scoreFromAppearances(rows) {
   let b = 0;
   (rows || []).forEach((row) => {
     const goals = Number(row?.goals ?? 0) || 0;
-    if (row?.team === 'A') a += goals;
-    else if (row?.team === 'B') b += goals;
+    const own = Number(row?.own_goals ?? 0) || 0;
+    if (row?.team === 'A') {
+      a += goals;
+      b += own;
+    } else if (row?.team === 'B') {
+      b += goals;
+      a += own;
+    }
   });
   return { a, b };
 }

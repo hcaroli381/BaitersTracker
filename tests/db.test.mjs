@@ -38,6 +38,7 @@ const MIGRATIONS = [
 
 const CHRONICLES = 'supabase/migrations/20261206_12_match_chronicles.sql';
 const MATCH_ARCHIVE = 'supabase/migrations/20261208135543_match_archive_and_vote_privacy.sql';
+const OWN_GOALS = 'supabase/migrations/20261227_13_own_goals.sql';
 const ADMIN = 'admin';
 
 /** Base de datos nueva, con el esquema y las migraciones aplicadas. */
@@ -49,6 +50,7 @@ async function freshDb() {
   }
   await db.exec(await readFile(join(ROOT, CHRONICLES), 'utf8'));
   await db.exec(await readFile(join(ROOT, MATCH_ARCHIVE), 'utf8'));
+  await db.exec(await readFile(join(ROOT, OWN_GOALS), 'utf8'));
   await db.exec(`grant select on public.players, public.matches, public.appearances, public.votes to authenticated`);
   await db.exec(`insert into private.admin (id, pw_hash) values (1, 'plain:${ADMIN}')`);
   return db;
@@ -977,6 +979,27 @@ test('la papelera exige confirmación y recupera el partido con todos sus datos'
     assert.equal(history.length, 2);
     assert.ok(history.find((row) => row.archive_id === copy.archive_id).restored_at);
     assert.ok(history.find((row) => row.archive_id !== copy.archive_id && !row.restored_at));
+  } finally {
+    await db.close();
+  }
+});
+
+test('un gol en propia suma al rival y no a los goles del jugador', async () => {
+  const { db, match, players } = await splitScenario();
+  try {
+    await db.query('select public.admin_set_goals($1,$2,$3,2)', [ADMIN, match, players.Ana]);
+    await db.query('select public.admin_set_own_goals($1,$2,$3,1)', [ADMIN, match, players.Ana]);
+    await db.query("select public.admin_set_match_status($1,$2,'closed')", [ADMIN, match]);
+    const { rows: [summary] } = await db.query('select goals_a, goals_b from public.match_summary where id = $1', [match]);
+    const { rows: [ana] } = await db.query(
+      'select team, goals, own_goals, gf, ga from public.player_match where match_id = $1 and player_id = $2',
+      [match, players.Ana]
+    );
+    const mine = ana.team === 'A' ? [summary.goals_a, summary.goals_b] : [summary.goals_b, summary.goals_a];
+    assert.deepEqual(mine, [2, 3]);
+    assert.deepEqual([ana.goals, ana.own_goals, ana.gf, ana.ga], [2, 1, 2, 3]);
+    const { rows: [stats] } = await db.query('select goals, own_goals from public.player_stats where id = $1', [players.Ana]);
+    assert.deepEqual(stats, { goals: 2, own_goals: 1 });
   } finally {
     await db.close();
   }

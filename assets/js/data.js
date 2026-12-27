@@ -42,6 +42,7 @@ function decorate(player, stats) {
       draws: 0,
       losses: 0,
       goals: 0,
+      own_goals: 0,
       mvps: 0,
       avg_rating: null,
       conceded_pm: null,
@@ -92,6 +93,8 @@ export function rawValue(player, key) {
   switch (key) {
     case 'goals':
       return s.goals ?? 0;
+    case 'own_goals':
+      return s.own_goals ?? 0;
     case 'mvps':
       return s.mvps ?? 0;
     case 'wins':
@@ -144,7 +147,7 @@ export function nextMatch() {
 export async function matchDetail(id) {
   const [summary, appearances, votes, mvpRow, tieVotes] = await Promise.all([
     sb().from('match_summary').select('*').eq('id', id).maybeSingle(),
-    sb().from('appearances').select('player_id, segment, team, goals').eq('match_id', id),
+    sb().from('appearances').select('player_id, segment, team, goals, own_goals').eq('match_id', id),
     sb().from('match_votes').select('voter_id, target_id, score').eq('match_id', id),
     sb().from('match_mvp').select('*').eq('match_id', id).maybeSingle(),
     sb().from('mvp_tie_votes').select('voter_id, target_id, candidate_key').eq('match_id', id),
@@ -196,7 +199,9 @@ export async function matchDetail(id) {
       list
         .map((r) => {
           const p = playerById(r.player_id);
-          return p ? { id: p.id, name: p.name, goals: Number(r.goals ?? 0) || 0 } : null;
+          return p
+            ? { id: p.id, name: p.name, goals: Number(r.goals ?? 0) || 0, own_goals: Number(r.own_goals ?? 0) || 0 }
+            : null;
         })
         .filter(Boolean);
     return {
@@ -273,7 +278,7 @@ export async function matchDetail(id) {
 }
 
 export async function playerHistory(playerId) {
-  const base = 'match_id, player_id, team, goals, status, gf, ga, avg_score, votes, teams, stints';
+  const base = 'match_id, player_id, team, goals, status, gf, ga, avg_score, votes, teams, stints, own_goals';
   const withSegments = `${base}, wins, draws, losses, segment_results`;
   let { data, error } = await sb().from('player_match').select(withSegments).eq('player_id', playerId);
   // Antes de aplicar la migración 08 la vista aún no tiene estas columnas:

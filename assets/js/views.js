@@ -414,6 +414,7 @@ export async function home() {
 
 const SORTS = [
   { key: 'goals', label: 'Goles', unit: 'goles', dir: 'desc' },
+  { key: 'own_goals', label: 'En propia', unit: 'en propia', dir: 'desc' },
   { key: 'mvps', label: 'MVP', unit: 'MVP', dir: 'desc' },
   { key: 'wins', label: 'Victorias', unit: 'victorias', dir: 'desc' },
   { key: 'rating', label: 'Nota media', unit: 'de media', dir: 'desc' },
@@ -613,7 +614,7 @@ function teamBlock(code, rows, goals, detail) {
             ${avatar(p, 44)}
             <span class="lrow__who">
               <b class="lrow__name">${esc(p.name)}</b>
-              <span class="lrow__sub">${esc([showGoals ? plural(row.goals ?? 0, 'gol', 'goles') : '', moves].filter(Boolean).join(' · '))}</span>
+              <span class="lrow__sub">${esc([showGoals ? plural(row.goals ?? 0, 'gol', 'goles') : '', showGoals && row.own_goals ? `${row.own_goals} en propia` : '', moves].filter(Boolean).join(' · '))}</span>
               ${st.can ? '<span class="pill pill--acid">Falta tu nota</span>' : detail.myVotes.has(p.id) ? `<span class="pill" data-vote-saved><span aria-hidden="true">✓</span> ${showScores && st.mine != null ? `Tu nota: ${st.mine}` : 'Ya has votado'}</span>` : ''}
             </span>
             <span class="lrow__end">
@@ -639,7 +640,7 @@ function cutsBlock(detail) {
   if (!detail.segmentCount || detail.segmentCount < 2) return '';
 
   const names = (list) =>
-    list.length ? list.map((p) => `${esc(p.name)}${p.goals ? ` (${p.goals})` : ''}`).join(', ') : '—';
+    list.length ? list.map((p) => `${esc(p.name)}${p.goals ? ` (${p.goals})` : ''}${p.own_goals ? ` (${p.own_goals} en propia)` : ''}`).join(', ') : '—';
 
   return `${section(
     'Cambios de equipo',
@@ -850,7 +851,7 @@ function openPlayerSheet(detail, row, refresh) {
   let chosen = null;
   const s = sheet({
     title: p.name,
-    subtitle: `${teamName(row.team)}, ${plural(row.goals ?? 0, 'gol', 'goles')}`,
+    subtitle: `${teamName(row.team)}, ${plural(row.goals ?? 0, 'gol', 'goles')}${row.own_goals ? `, ${row.own_goals} en propia` : ''}`,
     body: `<div class="vs">${summary}${voteBlock}${voters}</div>`,
     actions: st.can
       ? [
@@ -961,6 +962,7 @@ export async function playerView(id) {
       ${stat(num(s.played, 0), 'Partidos')}
       ${stat(num(s.wins, 0), 'Victorias')}
       ${stat(num(s.goals, 0), 'Goles')}
+      ${stat(num(s.own_goals, 0), 'En propia')}
       ${stat(num(s.mvps, 0), 'MVP')}
       ${stat(rating2(s.avg_rating), 'Nota media')}
       ${stat(s.conceded_pm == null ? '–' : Number(s.conceded_pm).toFixed(2).replace('.', ','), 'Encajados por partido')}
@@ -1009,12 +1011,13 @@ export async function playerView(id) {
                         )
                         .join('<em aria-hidden="true">·</em>')}</b>`
                     : `<b class="hrow__score">${num(parts[0].gf, 0)}<i aria-hidden="true"></i>${num(parts[0].ga, 0)}</b>`;
+                const own = h.own_goals ? `, ${h.own_goals} en propia` : '';
                 const sub =
                   parts.length > 1
                     ? `${esc(shortDate(h.played_on))}, ${parts
                         .map((r) => `${r.segment}º ${teamName(r.team)}`)
-                        .join(' · ')}, ${esc(plural(h.goals ?? 0, 'gol', 'goles'))}`
-                    : `${esc(shortDate(h.played_on))}, con los ${esc(teamName(parts[0].team))}, ${esc(plural(h.goals ?? 0, 'gol', 'goles'))}`;
+                        .join(' · ')}, ${esc(plural(h.goals ?? 0, 'gol', 'goles'))}${own}`
+                    : `${esc(shortDate(h.played_on))}, con los ${esc(teamName(parts[0].team))}, ${esc(plural(h.goals ?? 0, 'gol', 'goles'))}${own}`;
                 return `<li><a class="hrow" href="${href('partidos', h.match_id)}">
                   <span class="hrow__resbox${parts.length > 1 ? ' hrow__resbox--multi' : ''}">${badges}</span>
                   <span class="hrow__main">

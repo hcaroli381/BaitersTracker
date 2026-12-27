@@ -402,6 +402,13 @@ Siguiente paso natural: fotos y el primer partido.
 
 ---
 
+### Goles en propia (27/12/2026)
+
+`appearances.own_goals` (migración `20261227_13_own_goals.sql`, aplicada en producción). Suman al marcador
+del rival, no a los goles del jugador. Se anotan en Admin → Partidos → **Goles** con `admin_set_own_goals`.
+
+---
+
 ## 9. Mantenimiento (SQL útil)
 
 Resetear la contraseña de admin si se pierde (ejecutar en el SQL Editor de Supabase, cambiando el texto):
