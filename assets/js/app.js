@@ -1,7 +1,7 @@
 import { isConfigured, getConfig } from './config.js';
 import { state, esc, pad2, photoBlock, avatar, toast, errorMessage, parseRoute, href } from './core.js';
 import { signIn, signOut, session, loadCore, whoAmI, claimPlayer, takenNumbers, playerById, subscribeLive } from './data.js?v=papelera';
-import { home, ranking, matches, matchView, playerView, squad, marketView } from './views.js?v=goleadores';
+import { home, ranking, matches, matchView, playerView, squad, marketView } from './views.js?v=mercado';
 import { adminView } from './admin.js?v=papelera';
 
 const app = document.getElementById('app');
@@ -325,6 +325,7 @@ const NAV = [
   { key: 'inicio', label: 'Inicio', icon: '<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>' },
   { key: 'ranking', label: 'Tabla', icon: '<path d="M3 21v-7h6v7m0 0V5h6v16m0 0V11h6v10M3 21h18"/>' },
   { key: 'partidos', label: 'Partidos', icon: '<rect x="2.5" y="5" width="19" height="14" rx="2"/><path d="M12 5v14M2.5 9h3v6h-3m19-6h-3v6h3"/><circle cx="12" cy="12" r="3"/>' },
+  { key: 'mercado', label: 'Mercado', icon: '<circle cx="9" cy="20" r="1.4"/><circle cx="18" cy="20" r="1.4"/><path d="M3 4h2l2.2 10.6a1.5 1.5 0 0 0 1.5 1.2h8.8a1.5 1.5 0 0 0 1.5-1.1L21 7H6.2"/>' },
   { key: 'plantilla', label: 'Plantilla', icon: '<path d="m8 4-5 3 2 5 3-1v9h8v-9l3 1 2-5-5-3a4 4 0 0 1-8 0z"/>' },
   { key: 'admin', label: 'Admin', icon: '<path d="M4 7h8m4 0h4M4 17h4m4 0h8"/><circle cx="14" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>' },
 ];
@@ -538,7 +539,6 @@ async function renderRoute({ animate = true, scroll = true, transition = false }
       a.dataset.nav === route.name ||
       (route.name === 'jugador' && a.dataset.nav === 'plantilla') ||
       (route.name === 'cronica' && a.dataset.nav === 'partidos') ||
-      (route.name === 'mercado' && a.dataset.nav === 'ranking') ||
       (route.name === 'inicio' && a.dataset.nav === 'inicio');
     a.classList.toggle('is-on', active);
     if (active) a.setAttribute('aria-current', 'page');

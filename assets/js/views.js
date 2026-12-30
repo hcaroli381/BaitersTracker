@@ -1270,6 +1270,235 @@ function playerMarketSection(m) {
     </div>`;
 }
 
+const MARKET_LINE_COLORS = ['#ccff3f', '#f2f3ee', '#7fd4ff', '#ffd166', '#ff8a6b'];
+
+function marketSparklineSVG(market, width = 76, height = 28) {
+  if (!market) return '';
+  const values = [market.baseValue, ...market.history.map((h) => Number(h.nextValue))];
+  if (values.length < 2) {
+    return `<svg class="mspark mspark--flat" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" aria-hidden="true">
+      <line x1="2" y1="${height / 2}" x2="${width - 2}" y2="${height / 2}" />
+    </svg>`;
+  }
+  const minV = Math.min(...values);
+  const maxV = Math.max(...values);
+  const span = Math.max(1, maxV - minV);
+  const pad = 3;
+  const xs = (i) => pad + (i * (width - pad * 2)) / (values.length - 1);
+  const ys = (v) => height - pad - ((v - minV) / span) * (height - pad * 2);
+  const d = values.map((v, i) => `${i === 0 ? 'M' : 'L'}${xs(i).toFixed(1)},${ys(v).toFixed(1)}`).join(' ');
+  const delta = values[values.length - 1] - values[0];
+  const tone = delta > 0.05 ? 'up' : delta < -0.05 ? 'down' : 'flat';
+  const lastX = xs(values.length - 1).toFixed(1);
+  const lastY = ys(values[values.length - 1]).toFixed(1);
+
+  return `<svg class="mspark mspark--${tone}" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" aria-hidden="true">
+    <path d="${d}" />
+    <circle cx="${lastX}" cy="${lastY}" r="2.6" />
+  </svg>`;
+}
+
+function marketOverviewChart(eligible) {
+  const withHist = eligible.filter((p) => p.market && p.market.history.length >= 1);
+  if (!withHist.length) return '';
+
+  // Cronología de partidos rastreados (orden de aparición)
+  const matchIds = [];
+  const seen = new Set();
+  const labelByMatch = new Map();
+  withHist.forEach((p) => {
+    p.market.history.forEach((h) => {
+      if (!seen.has(h.match_id)) {
+        seen.add(h.match_id);
+        matchIds.push(h.match_id);
+        labelByMatch.set(h.match_id, shortDate(h.played_on));
+      }
+    });
+  });
+
+  // Top 5 por valor actual para una gráfica legible
+  const featured = [...withHist]
+    .sort((a, b) => b.market.value - a.market.value)
+    .slice(0, 5);
+
+  const series = featured.map((p, idx) => {
+    const byMatch = new Map(p.market.history.map((h) => [h.match_id, Number(h.nextValue)]));
+    let last = p.market.baseValue;
+    const values = [last];
+    matchIds.forEach((mid) => {
+      if (byMatch.has(mid)) last = byMatch.get(mid);
+      values.push(last);
+    });
+    return { id: p.id, name: p.name, values, color: MARKET_LINE_COLORS[idx % MARKET_LINE_COLORS.length] };
+  });
+
+  // Media del vestuario por jornada
+  const avgSeries = [0, ...matchIds].map((_, step) => {
+    let sum = 0;
+    let count = 0;
+    withHist.forEach((p) => {
+      if (step === 0) {
+        sum += p.market.baseValue;
+      } else {
+        const mid = matchIds[step - 1];
+        const upto = p.market.history.filter((h) => matchIds.indexOf(h.match_id) <= step - 1);
+        sum += upto.length ? Number(upto[upto.length - 1].nextValue) : p.market.baseValue;
+      }
+      count += 1;
+    });
+    return count ? sum / count : 0;
+  });
+
+  const allVals = [...series.flatMap((s) => s.values), ...avgSeries];
+  const minV = Math.max(MARKET_MIN, Math.floor((Math.min(...allVals) - 8) / 5) * 5);
+  const maxV = Math.min(MARKET_MAX, Math.ceil((Math.max(...allVals) + 8) / 5) * 5);
+  const span = Math.max(10, maxV - minV);
+
+  const W = 640;
+  const H = 220;
+  const padL = 46;
+  const padR = 54;
+  const padT = 16;
+  const padB = 28;
+  const innerW = W - padL - padR;
+  const innerH = H - padT - padB;
+  const steps = matchIds.length;
+  const xOf = (i) => padL + (i / Math.max(steps, 1)) * innerW;
+  const yOf = (v) => padT + (1 - (v - minV) / span) * innerH;
+
+  const gridLevels = [minV, Math.round((minV + maxV) / 2), maxV];
+  const grid = gridLevels
+    .map((v) => {
+      const y = yOf(v).toFixed(1);
+      return `<line x1="${padL}" x2="${padL + innerW}" y1="${y}" y2="${y}" class="chart__grid"/>
+        <text x="${padL - 8}" y="${(Number(y) + 4).toFixed(1)}" text-anchor="end" class="mchart__axis">${moneyM(v)}</text>`;
+    })
+    .join('');
+
+  const avgPath = avgSeries
+    .map((v, i) => `${i === 0 ? 'M' : 'L'}${xOf(i).toFixed(1)},${yOf(v).toFixed(1)}`)
+    .join(' ');
+
+  const endLabels = series.map((s) => ({
+    id: s.id,
+    color: s.color,
+    label: moneyM(s.values[s.values.length - 1]),
+    y: yOf(s.values[s.values.length - 1]) + 4,
+  }));
+  endLabels.sort((a, b) => a.y - b.y);
+  for (let i = 1; i < endLabels.length; i++) {
+    if (endLabels[i].y - endLabels[i - 1].y < 13) endLabels[i].y = endLabels[i - 1].y + 13;
+  }
+
+  const lines = series
+    .map((s) => {
+      const d = s.values.map((v, i) => `${i === 0 ? 'M' : 'L'}${xOf(i).toFixed(1)},${yOf(v).toFixed(1)}`).join(' ');
+      const end = s.values[s.values.length - 1];
+      const lbl = endLabels.find((l) => l.id === s.id);
+      return `<g class="mchart__series" data-series="${esc(s.id)}">
+        <path d="${d}" fill="none" stroke="${s.color}" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/>
+        <circle cx="${xOf(steps).toFixed(1)}" cy="${yOf(end).toFixed(1)}" r="3.6" fill="${s.color}"/>
+        <text x="${(xOf(steps) + 8).toFixed(1)}" y="${lbl.y.toFixed(1)}" class="mchart__end" fill="${s.color}">${esc(lbl.label)}</text>
+      </g>`;
+    })
+    .join('');
+
+  const firstLbl = 'Salida';
+  const lastLbl = labelByMatch.get(matchIds[matchIds.length - 1]) || `J${steps}`;
+  const xLabels = `<text x="${padL}" y="${H - 6}" text-anchor="start" class="mchart__axis">${esc(firstLbl)}</text>
+    <text x="${padL + innerW}" y="${H - 6}" text-anchor="end" class="mchart__axis">${esc(lastLbl)}</text>`;
+
+  const chips = series
+    .map(
+      (s) => `<button class="mchart__leg" type="button" data-focus-series="${esc(s.id)}">
+        <i style="background:${s.color}"></i><span>${esc(s.name)}</span>
+      </button>`
+    )
+    .join('');
+
+  return `<section class="mcard mcard--chart">
+    <div class="mchart__head">
+      <h2 class="mchart__title">Evolución del mercado</h2>
+      <span class="meta">${esc(plural(steps, 'partido', 'partidos'))}</span>
+    </div>
+    <svg class="mchart__svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Evolución del valor de mercado de los jugadores más valiosos">
+      ${grid}
+      <path class="mchart__avg" d="${avgPath}" />
+      ${lines}
+      ${xLabels}
+    </svg>
+    <div class="mchart__legend">
+      ${chips}
+      <span class="mchart__leg mchart__leg--avg"><i class="mchart__dash"></i><span>Media vestuario</span></span>
+    </div>
+  </section>`;
+}
+
+function marketMoversPanel(eligible) {
+  const movers = eligible.filter((p) => p.market && p.market.lastReason && Math.abs(p.market.lastDelta) >= 0.05);
+  if (!movers.length) return '';
+
+  const risers = [...movers].filter((p) => p.market.lastDelta > 0).sort((a, b) => b.market.lastDelta - a.market.lastDelta).slice(0, 3);
+  const fallers = [...movers].filter((p) => p.market.lastDelta < 0).sort((a, b) => a.market.lastDelta - b.market.lastDelta).slice(0, 3);
+
+  const renderList = (list, tone, emptyText) =>
+    list.length
+      ? `<ul class="mmove__list">${list
+          .map(
+            (p) => `<li><a class="mmove__row" href="${href('jugador', p.id)}">
+              ${avatar(p, 38)}
+              <span class="mmove__who">
+                <b>${esc(p.name)}</b>
+                <span>${esc(moneyM(p.market.displayValue))}</span>
+              </span>
+              ${marketSparklineSVG(p.market, 56, 22)}
+              ${marketDeltaBadge(p.market.lastDelta)}
+            </a></li>`
+          )
+          .join('')}</ul>`
+      : `<p class="hint">${esc(emptyText)}</p>`;
+
+  return `<div class="mmovers">
+    <section class="mmove mmove--up">
+      <div class="mmove__head"><h2>Mayores subidas</h2><span class="mmove__dot" aria-hidden="true"></span></div>
+      ${renderList(risers, 'up', 'Nadie subió en la última jornada.')}
+    </section>
+    <section class="mmove mmove--down">
+      <div class="mmove__head"><h2>Mayores bajadas</h2><span class="mmove__dot" aria-hidden="true"></span></div>
+      ${renderList(fallers, 'down', 'Nadie bajó en la última jornada.')}
+    </section>
+  </div>`;
+}
+
+function marketParticipationChart(eligible, byTarget) {
+  const totalVoters = Math.max(1, eligible.length - 1);
+  const sorted = [...eligible].sort((a, b) => (byTarget.get(b.id)?.length || 0) - (byTarget.get(a.id)?.length || 0));
+
+  return `<section class="mcard mcard--chart">
+    <div class="mchart__head">
+      <h2 class="mchart__title">Participación de la votación</h2>
+      <span class="meta">máx. ${esc(totalVoters)} votos/jugador</span>
+    </div>
+    <ul class="mpart">
+      ${sorted
+        .map((p) => {
+          const count = byTarget.get(p.id)?.length || 0;
+          const pct = Math.min(100, Math.round((count / totalVoters) * 100));
+          return `<li class="mpart__row">
+            ${avatar(p, 28)}
+            <span class="mpart__name">${esc(p.name)}</span>
+            <span class="mpart__bar" aria-hidden="true"><i style="width:${pct}%"></i></span>
+            <span class="mpart__n">${count}/${totalVoters}</span>
+          </li>`;
+        })
+        .join('')}
+    </ul>
+    <p class="hint">Los precios votados no se muestran hasta cerrar la votación para evitar condicionarse entre compañeros.</p>
+  </section>`;
+}
+
+let marketFilter = 'auto';
+
 export async function marketView() {
   const eligible = state.players.filter((p) => p.active !== false && p.can_vote !== false);
   const me = state.me ? playerById(state.me) : null;
@@ -1284,53 +1513,178 @@ export async function marketView() {
     if (state.me && v.voter_id === state.me) myMap.set(v.target_id, Number(v.value_m));
   });
 
-  const rows = eligible
-    .map((p) => {
-      const votes = byTarget.get(p.id) || [];
-      const mine = myMap.get(p.id) ?? null;
-      const self = Boolean(state.me && p.id === state.me && !state.allowSelfVote);
-      const preview = state.marketEnabled && p.market ? p.market.displayValue : aggregateSeedVotes(votes);
-      const clickable = canVote && !self;
-      const sub = state.marketVotingOpen
-        ? `${plural(votes.length, 'voto', 'votos')}${mine != null ? ` · Tu valor: ${moneyM(mine)}` : self ? ' · No puedes votarte' : ''}`
-        : p.market
-          ? `Salida ${moneyM(p.market.baseValue)}`
-          : 'Sin precio fijado';
+  const votableTargets = eligible.filter((p) => p.id !== state.me || state.allowSelfVote);
+  const myDone = canVote ? votableTargets.filter((p) => myMap.has(p.id)).length : 0;
+  const myTotal = votableTargets.length;
+  const myPct = myTotal ? Math.round((myDone / myTotal) * 100) : 0;
+  const nextPending = canVote ? votableTargets.find((p) => !myMap.has(p.id)) : null;
 
-      return `<li><button class="lrow" type="button" data-mplayer="${esc(p.id)}"${clickable ? '' : ' disabled'}>
-        ${avatar(p, 44)}
-        <span class="lrow__who">
-          <b class="lrow__name">${esc(p.name)}</b>
-          <span class="lrow__sub">${esc(sub)}</span>
-          ${clickable && mine == null ? '<span class="pill pill--acid">Falta tu valor</span>' : ''}
-        </span>
-        <span class="lrow__end">
-          <b class="mval">${esc(moneyM(state.marketVotingOpen ? (mine ?? null) : preview))}</b>
-          ${!state.marketVotingOpen && p.market?.lastReason ? marketDeltaBadge(p.market.lastDelta) : ''}
-        </span>
-      </button></li>`;
-    })
-    .join('');
+  const valued = eligible.filter((p) => p.market != null);
+  const totalSquadValue = valued.reduce((sum, p) => sum + p.market.displayValue, 0);
+  const avgValue = valued.length ? Math.round(totalSquadValue / valued.length) : null;
+  const mostExpensive = valued.length ? [...valued].sort((a, b) => b.market.value - a.market.value)[0] : null;
+  const hasMarketHistory = valued.some((p) => p.market.history.length > 0);
+  const topRiser = [...valued].filter((p) => p.market.lastDelta > 0).sort((a, b) => b.market.lastDelta - a.market.lastDelta)[0] || null;
+  const topFaller = [...valued].filter((p) => p.market.lastDelta < 0).sort((a, b) => a.market.lastDelta - b.market.lastDelta)[0] || null;
 
-  const html = `<div class="view">
-    <a class="back" href="${href('ranking')}">Tabla</a>
+  const tabs = state.marketVotingOpen
+    ? [
+        { key: 'todos', label: 'Todos' },
+        { key: 'pendientes', label: 'Sin valorar' },
+        { key: 'valorados', label: 'Valorados' },
+      ]
+    : [
+        { key: 'valor', label: 'Valor' },
+        { key: 'subidas', label: 'Subidas' },
+        { key: 'bajadas', label: 'Bajadas' },
+        { key: 'variacion', label: 'Mayor cambio' },
+      ];
+
+  const defaultTab = tabs[0].key;
+  const activeTab = tabs.some((t) => t.key === marketFilter) ? marketFilter : defaultTab;
+
+  const kpis = state.marketVotingOpen
+    ? `<div class="mkpis">
+        <div class="mkpi"><span class="mkpi__l">Rango</span><b class="mkpi__v">€${MARKET_MIN}–${MARKET_MAX}M</b></div>
+        <div class="mkpi"><span class="mkpi__l">Jugadores</span><b class="mkpi__v">${eligible.length}</b></div>
+        <div class="mkpi"><span class="mkpi__l">Votos emitidos</span><b class="mkpi__v">${state.marketSeedVotes.length}</b></div>
+        <div class="mkpi"><span class="mkpi__l">Tu progreso</span><b class="mkpi__v mkpi__v--acid">${canVote ? `${myDone}/${myTotal}` : '—'}</b></div>
+      </div>`
+    : valued.length
+      ? `<div class="mkpis">
+          <div class="mkpi"><span class="mkpi__l">Valor total</span><b class="mkpi__v">${esc(moneyM(totalSquadValue))}</b></div>
+          <div class="mkpi"><span class="mkpi__l">Valor medio</span><b class="mkpi__v">${esc(moneyM(avgValue))}</b></div>
+          <div class="mkpi"><span class="mkpi__l">Más caro</span><b class="mkpi__v mkpi__v--acid">${mostExpensive ? esc(moneyM(mostExpensive.market.displayValue)) : '—'}</b>${mostExpensive ? `<span class="mkpi__s">${esc(mostExpensive.name)}</span>` : ''}</div>
+          <div class="mkpi"><span class="mkpi__l">Top movimiento</span><b class="mkpi__v ${topRiser ? 'mkpi__v--acid' : topFaller ? 'mkpi__v--bad' : ''}">${topRiser ? `+€${Math.round(topRiser.market.lastDelta)}M` : topFaller ? `-€${Math.abs(Math.round(topFaller.market.lastDelta))}M` : '—'}</b>${topRiser ? `<span class="mkpi__s">${esc(topRiser.name)}</span>` : topFaller ? `<span class="mkpi__s">${esc(topFaller.name)}</span>` : ''}</div>
+        </div>`
+      : '';
+
+  const progressBox =
+    canVote
+      ? `<section class="prog mprog" aria-label="Progreso de valoración">
+          <div class="prog__row">
+            <b>${myDone === myTotal ? 'Ya has valorado a toda la plantilla' : `Has valorado a ${myDone} de ${myTotal}`}</b>
+            <span>${myPct}%</span>
+          </div>
+          <div class="prog__bar"><i style="--p:${myPct / 100}"></i></div>
+          ${nextPending ? `<button class="btn btn--acid btn--sm mprog__cta" type="button" id="voteNextBtn">Valorar siguiente: ${esc(nextPending.name)}</button>` : ''}
+        </section>`
+      : state.marketVotingOpen
+        ? `<p class="notice">${me?.can_vote === false ? 'Los comodines no votan en el mercado por ahora.' : 'Elige quién eres en la portada para votar valores iniciales.'}</p>`
+        : '';
+
+  const getFiltered = () => {
+    const list = [...eligible];
+    if (state.marketVotingOpen) {
+      if (activeTab === 'pendientes') return list.filter((p) => (p.id !== state.me || state.allowSelfVote) && !myMap.has(p.id));
+      if (activeTab === 'valorados') return list.filter((p) => myMap.has(p.id));
+      return list;
+    }
+    if (activeTab === 'subidas') {
+      return list
+        .filter((p) => p.market)
+        .sort((a, b) => b.market.lastDelta - a.market.lastDelta || b.market.value - a.market.value);
+    }
+    if (activeTab === 'bajadas') {
+      return list
+        .filter((p) => p.market)
+        .sort((a, b) => a.market.lastDelta - b.market.lastDelta || b.market.value - a.market.value);
+    }
+    if (activeTab === 'variacion') {
+      return list
+        .filter((p) => p.market)
+        .sort((a, b) => Math.abs(b.market.lastDeltaPct) - Math.abs(a.market.lastDeltaPct));
+    }
+    return list.sort((a, b) => (b.market?.value ?? -1) - (a.market?.value ?? -1) || a.name.localeCompare(b.name));
+  };
+
+  const renderRows = () => {
+    const list = getFiltered();
+    if (!list.length) {
+      return `<p class="hint mlist__empty">${
+        activeTab === 'pendientes' ? 'No te falta nadie por valorar.' : 'Todavía no hay jugadores en esta vista.'
+      }</p>`;
+    }
+
+    return list
+      .map((p, idx) => {
+        const votes = byTarget.get(p.id) || [];
+        const mine = myMap.get(p.id) ?? null;
+        const self = Boolean(state.me && p.id === state.me && !state.allowSelfVote);
+        const clickable = canVote && !self;
+        const sub = state.marketVotingOpen
+          ? `${p.shirt_number ? `#${pad2(p.shirt_number)} · ` : ''}${plural(votes.length, 'voto', 'votos')}${self ? ' · Tú' : ''}`
+          : `${p.shirt_number ? `#${pad2(p.shirt_number)} · ` : ''}${p.market ? `Salida ${moneyM(p.market.baseValue)}` : 'Sin precio fijado'}`;
+
+        if (state.marketVotingOpen) {
+          return `<li><button class="mrow2${clickable && mine == null ? ' mrow2--todo' : ''}" type="button" data-mplayer="${esc(p.id)}"${clickable ? '' : ' disabled'}>
+            ${avatar(p, 50)}
+            <span class="mrow2__who">
+              <b class="mrow2__name">${esc(p.name)}</b>
+              <span class="mrow2__sub">${esc(sub)}</span>
+              ${clickable && mine == null ? '<span class="pill pill--acid">Falta tu valor</span>' : mine != null ? '<span class="pill">Guardado</span>' : ''}
+            </span>
+            <span class="mrow2__end">
+              <b class="mval">${esc(mine != null ? moneyM(mine) : '—')}</b>
+            </span>
+          </button></li>`;
+        }
+
+        const totalDelta = p.market ? p.market.value - p.market.baseValue : 0;
+        return `<li><a class="mrow2 mrow2--live" href="${href('jugador', p.id)}">
+          <span class="mrow2__rank">${idx + 1}</span>
+          ${avatar(p, 50)}
+          <span class="mrow2__who">
+            <b class="mrow2__name">${esc(p.name)}</b>
+            <span class="mrow2__sub">${esc(sub)}</span>
+            ${p.market?.history.length ? `<span class="mrow2__total">Desde salida: ${totalDelta >= 0 ? '+' : ''}€${Math.round(totalDelta)}M</span>` : ''}
+          </span>
+          <span class="mrow2__spark">${marketSparklineSVG(p.market, 72, 26)}</span>
+          <span class="mrow2__end">
+            <b class="mval">${esc(p.market ? moneyM(p.market.displayValue) : '–')}</b>
+            ${p.market?.lastReason ? marketDeltaBadge(p.market.lastDelta) : '<span class="mdelta mdelta--flat">Base</span>'}
+          </span>
+        </a></li>`;
+      })
+      .join('');
+  };
+
+  const chartSection = hasMarketHistory
+    ? marketOverviewChart(eligible)
+    : state.marketVotingOpen
+      ? marketParticipationChart(eligible, byTarget)
+      : '';
+
+  const moversSection = hasMarketHistory ? marketMoversPanel(eligible) : '';
+
+  const html = `<div class="view view--market">
     ${pageTitle(
       'Mercado',
       state.marketVotingOpen
-        ? `Vota el valor de salida (€${MARKET_MIN}M–€${MARKET_MAX}M). Se calcula con media recortada para evitar troleos.`
-        : `Valor de mercado del vestuario (€${MARKET_MIN}M–€${MARKET_MAX}M).`
+        ? `Votación inicial abierta para no comodines. Escribe un valor entre €${MARKET_MIN}M y €${MARKET_MAX}M.`
+        : hasMarketHistory
+          ? `Cotizaciones, subidas y bajadas del vestuario (€${MARKET_MIN}M–€${MARKET_MAX}M).`
+          : `Valor de mercado del vestuario (€${MARKET_MIN}M–€${MARKET_MAX}M).`
     )}
-    ${
-      state.marketVotingOpen && !canVote
-        ? `<p class="notice">${me?.can_vote === false ? 'Los comodines no votan en el mercado.' : 'Elige quién eres para poder votar valores iniciales.'}</p>`
-        : ''
-    }
+    ${progressBox}
+    ${kpis}
     ${
       !state.marketVotingOpen && !state.marketEnabled
         ? empty('Mercado cerrado', 'El admin todavía no ha abierto la votación de valores iniciales.')
-        : `<ul class="lineup">${rows}</ul>`
+        : `${chartSection}
+           ${moversSection}
+           ${section(state.marketVotingOpen ? 'Plantilla elegible' : 'Cotizaciones')}
+           <div class="seg" role="tablist" aria-label="Filtrar mercado">
+             ${tabs
+               .map(
+                 (t) => `<button class="seg__btn${t.key === activeTab ? ' is-on' : ''}" type="button" role="tab"
+                   aria-selected="${t.key === activeTab}" data-mfilter="${t.key}">${esc(t.label)}</button>`
+               )
+               .join('')}
+           </div>
+           <ul class="mlist2" id="marketList">${renderRows()}</ul>`
     }
-    <p class="hint">Los comodines no tienen valor de mercado por ahora. Los valores fluctúan al cerrar partidos según nota vs expectativa, racha, MVP, goles y resultado.</p>
+    <p class="hint">Los comodines no entran en el mercado por ahora. Los valores fluctúan al cerrar cada partido con expectativa según precio, racha, MVP, goles, resultado e inactividad.</p>
   </div>`;
 
   return {
@@ -1343,11 +1697,42 @@ export async function marketView() {
         next.mount(root);
       };
 
-      root.querySelectorAll('[data-mplayer]').forEach((btn) => {
+      const bindRows = () => {
+        root.querySelectorAll('[data-mplayer]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const player = playerById(btn.dataset.mplayer);
+            if (!player) return;
+            openMarketVoteSheet(player, myMap.get(player.id) ?? null, refresh, votableTargets, myMap);
+          });
+        });
+      };
+      bindRows();
+
+      root.querySelector('#voteNextBtn')?.addEventListener('click', () => {
+        if (!nextPending) return;
+        openMarketVoteSheet(nextPending, null, refresh, votableTargets, myMap);
+      });
+
+      root.querySelectorAll('[data-mfilter]').forEach((btn) => {
         btn.addEventListener('click', () => {
-          const player = playerById(btn.dataset.mplayer);
-          if (!player) return;
-          openMarketVoteSheet(player, myMap.get(player.id) ?? null, refresh);
+          marketFilter = btn.dataset.mfilter;
+          refresh();
+        });
+      });
+
+      // Enfocar una curva concreta en la gráfica principal
+      let focused = null;
+      const focusBtns = [...root.querySelectorAll('[data-focus-series]')];
+      const seriesNodes = [...root.querySelectorAll('[data-series]')];
+      focusBtns.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const id = btn.dataset.focusSeries;
+          focused = focused === id ? null : id;
+          focusBtns.forEach((b) => b.classList.toggle('is-on', focused === b.dataset.focusSeries));
+          seriesNodes.forEach((node) => {
+            node.classList.toggle('is-dim', focused != null && node.dataset.series !== focused);
+            node.classList.toggle('is-focus', focused != null && node.dataset.series === focused);
+          });
         });
       });
     },
@@ -1355,7 +1740,20 @@ export async function marketView() {
 }
 
 /** Hoja móvil para escribir un valor entero entre 5 y 200M (sin botones + / -) + atajos rápidos. */
-export function openMarketValueSheet({ title, subtitle, initialValue, submitLabel, onSave }) {
+export function openMarketValueSheet({ title, subtitle, initialValue, submitLabel, secondaryAction, onSave }) {
+  const actions = [
+    { id: 'cancel', label: 'Cancelar', variant: 'btn--ghost', onClick: () => s.close() },
+    { id: 'save', label: submitLabel, variant: 'btn--acid', onClick: () => handleSave(false) },
+  ];
+  if (secondaryAction) {
+    actions.splice(1, 0, {
+      id: 'next',
+      label: secondaryAction.label,
+      variant: 'btn--ghost',
+      onClick: () => handleSave(true),
+    });
+  }
+
   const s = sheet({
     title,
     subtitle,
@@ -1374,16 +1772,14 @@ export function openMarketValueSheet({ title, subtitle, initialValue, submitLabe
       </div>
       <p class="formerr" id="mvoteErr" hidden></p>
     </form>`,
-    actions: [
-      { id: 'cancel', label: 'Cancelar', variant: 'btn--ghost', onClick: () => s.close() },
-      { id: 'save', label: submitLabel, variant: 'btn--acid', onClick: () => handleSave() },
-    ],
+    actions,
   });
 
   const form = s.el.querySelector('#mvoteForm');
   const input = s.el.querySelector('#mvoteInput');
   const err = s.el.querySelector('#mvoteErr');
   const saveBtn = s.action('save');
+  const nextBtn = s.action('next');
 
   const syncChips = () => {
     const val = parseMarketInput(input.value);
@@ -1408,10 +1804,10 @@ export function openMarketValueSheet({ title, subtitle, initialValue, submitLabe
 
   form.addEventListener('submit', (ev) => {
     ev.preventDefault();
-    handleSave();
+    handleSave(Boolean(secondaryAction));
   });
 
-  async function handleSave() {
+  async function handleSave(goNext) {
     const parsed = parseMarketInput(input.value);
     if (parsed == null) {
       err.hidden = false;
@@ -1420,15 +1816,22 @@ export function openMarketValueSheet({ title, subtitle, initialValue, submitLabe
       return;
     }
     saveBtn.disabled = true;
-    saveBtn.textContent = 'Guardando…';
+    if (nextBtn) nextBtn.disabled = true;
+    const activeBtn = goNext && nextBtn ? nextBtn : saveBtn;
+    const prevLabel = activeBtn.textContent;
+    activeBtn.textContent = 'Guardando…';
     try {
-      await onSave(parsed);
+      await onSave(parsed, goNext);
       s.close();
+      if (goNext && secondaryAction?.after) {
+        setTimeout(() => secondaryAction.after(), 180);
+      }
     } catch (e) {
       err.hidden = false;
       err.textContent = errorMessage(e);
       saveBtn.disabled = false;
-      saveBtn.textContent = submitLabel;
+      if (nextBtn) nextBtn.disabled = false;
+      activeBtn.textContent = prevLabel;
     }
   }
 
@@ -1436,14 +1839,24 @@ export function openMarketValueSheet({ title, subtitle, initialValue, submitLabe
   setTimeout(() => input.focus(), 60);
 }
 
-function openMarketVoteSheet(player, currentValue, refresh) {
+function openMarketVoteSheet(player, currentValue, refresh, votableTargets = [], myMap = new Map()) {
+  const remaining = votableTargets.filter((p) => p.id !== player.id && !myMap.has(p.id));
+  const nextUp = remaining[0] || null;
+
   openMarketValueSheet({
     title: player.name,
     subtitle: 'Precio de salida (puedes cambiarlo mientras siga abierto)',
     initialValue: currentValue,
-    submitLabel: 'Guardar valor',
+    submitLabel: 'Guardar',
+    secondaryAction: nextUp
+      ? {
+          label: 'Guardar y siguiente',
+          after: () => openMarketVoteSheet(nextUp, myMap.get(nextUp.id) ?? null, refresh, votableTargets, myMap),
+        }
+      : null,
     onSave: async (value) => {
       await castMarketSeedVote(player.id, value);
+      myMap.set(player.id, value);
       toast(`${player.name}: ${moneyM(value)} guardado`, 'vote');
       await refresh();
     },

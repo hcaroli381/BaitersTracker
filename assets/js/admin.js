@@ -26,7 +26,7 @@ import {
   localInputToISO,
 } from './core.js';
 import { hasMatchResult, aggregateSeedVotes, teamMarketTotals, MARKET_MIN, MARKET_MAX } from './rules.js';
-import { openMarketValueSheet } from './views.js?v=goleadores';
+import { openMarketValueSheet } from './views.js?v=mercado';
 import { KEYS } from './config.js';
 import {
   adminRpc,
