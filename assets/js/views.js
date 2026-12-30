@@ -1497,6 +1497,137 @@ function marketParticipationChart(eligible, byTarget) {
   </section>`;
 }
 
+/**
+ * Calcula qué votos se descartaron por la media recortada al 15% (mín. 1 por extremo
+ * cuando hay ≥5 votos), coincidiendo exactamente con `aggregateSeedVotes` y SQL.
+ */
+function markTrimmedVotes(entries) {
+  const sorted = [...entries].sort((a, b) => a.value - b.value || a.name.localeCompare(b.name));
+  const cut = sorted.length >= 5 ? Math.max(1, Math.floor(sorted.length * 0.15)) : 0;
+  return sorted.map((item, idx) => ({
+    ...item,
+    trimmed: cut > 0 && (idx < cut || idx >= sorted.length - cut),
+  }));
+}
+
+function marketVotesBreakdown(eligible) {
+  const seedRows = state.marketSeedVotes || [];
+  if (!seedRows.length) {
+    return empty('Sin votaciones guardadas', 'No hay votos registrados de la subasta inicial.');
+  }
+
+  const byTarget = new Map();
+  const byVoter = new Map();
+  seedRows.forEach((v) => {
+    const val = Number(v.value_m);
+    const voter = playerById(v.voter_id);
+    const list = byTarget.get(v.target_id) || [];
+    list.push({
+      voter_id: v.voter_id,
+      name: voter?.name || 'Jugador',
+      player: voter,
+      value: val,
+    });
+    byTarget.set(v.target_id, list);
+
+    const vAcc = byVoter.get(v.voter_id) || { sum: 0, count: 0, player: voter, name: voter?.name || 'Jugador' };
+    vAcc.sum += val;
+    vAcc.count += 1;
+    byVoter.set(v.voter_id, vAcc);
+  });
+
+  // Ranking de quién valora más alto / más bajo (bonus salseo del vestuario)
+  const voterStats = [...byVoter.values()]
+    .map((x) => ({ ...x, avg: x.sum / Math.max(1, x.count) }))
+    .sort((a, b) => b.avg - a.avg);
+
+  const voterStrip = voterStats.length
+    ? `<section class="mcard mcard--voters">
+        <div class="mchart__head">
+          <h2 class="mchart__title">Quién tasa más caro y más barato</h2>
+          <span class="meta">media que puso cada uno</span>
+        </div>
+        <ul class="mvoters-rank">
+          ${voterStats
+            .map(
+              (vs, i) => `<li class="mvoters-rank__row">
+                <span class="mvoters-rank__pos">${i + 1}</span>
+                ${avatar(vs.player, 30)}
+                <span class="mvoters-rank__name">${esc(vs.name)}</span>
+                <span class="mvoters-rank__bar" aria-hidden="true"><i style="width:${Math.min(100, Math.round((vs.avg / MARKET_MAX) * 100))}%"></i></span>
+                <b class="mvoters-rank__avg">${esc(moneyM(vs.avg))}</b>
+              </li>`
+            )
+            .join('')}
+        </ul>
+      </section>`
+    : '';
+
+  const sortedPlayers = [...eligible]
+    .filter((p) => (byTarget.get(p.id) || []).length > 0)
+    .sort((a, b) => Number(b.base_value_m ?? 0) - Number(a.base_value_m ?? 0) || a.name.localeCompare(b.name));
+
+  const xPct = (val) => Math.max(2, Math.min(98, ((val - MARKET_MIN) / (MARKET_MAX - MARKET_MIN)) * 100));
+
+  const cards = sortedPlayers
+    .map((p) => {
+      const marked = markTrimmedVotes(byTarget.get(p.id) || []);
+      const baseVal = p.base_value_m != null ? Number(p.base_value_m) : aggregateSeedVotes(marked.map((x) => x.value));
+      const meanSimple = marked.reduce((s, x) => s + x.value, 0) / marked.length;
+      const minV = marked[0].value;
+      const maxV = marked[marked.length - 1].value;
+      const cutCount = marked.filter((x) => x.trimmed).length;
+      const byValueDesc = [...marked].sort((a, b) => b.value - a.value || a.name.localeCompare(b.name));
+
+      const dots = marked
+        .map(
+          (v) => `<span class="mdot${v.trimmed ? ' is-trimmed' : ''}" style="left:${xPct(v.value).toFixed(1)}%"
+            title="${esc(`${v.name}: ${moneyM(v.value)}${v.trimmed ? ' (descartado)' : ''}`)}"></span>`
+        )
+        .join('');
+
+      const rows = byValueDesc
+        .map(
+          (v) => `<li class="mvdetail__row${v.trimmed ? ' is-trimmed' : ''}">
+            ${avatar(v.player, 30)}
+            <span class="mvdetail__name">${esc(v.name)}</span>
+            ${v.trimmed ? '<span class="pill">Descartado</span>' : ''}
+            <b class="mvdetail__val">${esc(moneyM(v.value))}</b>
+          </li>`
+        )
+        .join('');
+
+      return `<details class="mvcard">
+        <summary class="mvcard__sum">
+          <div class="mvcard__top">
+            ${avatar(p, 46)}
+            <div class="mvcard__who">
+              <b class="mvcard__name">${esc(p.name)}</b>
+              <span class="mvcard__meta">${esc(plural(marked.length, 'voto', 'votos'))} · Rango ${esc(moneyM(minV))}–${esc(moneyM(maxV))} · Media ${esc(moneyM(meanSimple))}</span>
+            </div>
+            <div class="mvcard__end">
+              <b class="mval">${esc(moneyM(baseVal))}</b>
+              <span class="mvcard__hint">Ver votos</span>
+            </div>
+          </div>
+          <div class="mdots" aria-label="Distribución de votos de ${esc(p.name)}">
+            <span class="mdots__track"></span>
+            ${dots}
+            ${baseVal != null ? `<span class="mdots__avg" style="left:${xPct(baseVal).toFixed(1)}%" title="Valor final: ${esc(moneyM(baseVal))}"></span>` : ''}
+          </div>
+        </summary>
+        <div class="mvdetail">
+          <ul class="mvdetail__list">${rows}</ul>
+          ${cutCount ? `<p class="hint">Se descartaron los ${cutCount === 2 ? 'dos extremos (el más alto y el más bajo)' : `${cutCount} extremos`} al aplicar la media recortada.</p>` : ''}
+        </div>
+      </details>`;
+    })
+    .join('');
+
+  return `${voterStrip}
+    <div class="mvlist">${cards}</div>`;
+}
+
 let marketFilter = 'auto';
 
 export async function marketView() {
@@ -1527,6 +1658,7 @@ export async function marketView() {
   const topRiser = [...valued].filter((p) => p.market.lastDelta > 0).sort((a, b) => b.market.lastDelta - a.market.lastDelta)[0] || null;
   const topFaller = [...valued].filter((p) => p.market.lastDelta < 0).sort((a, b) => a.market.lastDelta - b.market.lastDelta)[0] || null;
 
+  const hasSeedVotes = !state.marketVotingOpen && state.marketSeedVotes.length > 0;
   const tabs = state.marketVotingOpen
     ? [
         { key: 'todos', label: 'Todos' },
@@ -1538,6 +1670,7 @@ export async function marketView() {
         { key: 'subidas', label: 'Subidas' },
         { key: 'bajadas', label: 'Bajadas' },
         { key: 'variacion', label: 'Mayor cambio' },
+        ...(hasSeedVotes ? [{ key: 'votos', label: 'Votos' }] : []),
       ];
 
   const defaultTab = tabs[0].key;
@@ -1682,7 +1815,11 @@ export async function marketView() {
                )
                .join('')}
            </div>
-           <ul class="mlist2" id="marketList">${renderRows()}</ul>`
+           ${
+             activeTab === 'votos'
+               ? marketVotesBreakdown(eligible)
+               : `<ul class="mlist2" id="marketList">${renderRows()}</ul>`
+           }`
     }
     <p class="hint">Los comodines no entran en el mercado por ahora. Los valores fluctúan al cerrar cada partido con expectativa según precio, racha, MVP, goles, resultado e inactividad.</p>
   </div>`;
