@@ -35,6 +35,12 @@ export const state = {
   email: '',
   allowSelfVote: false,
   wildcardsPickable: false, // los comodines salen en «¿Quién eres?»
+  marketEnabled: false,
+  marketVotingOpen: false,
+  marketDecayEnabled: true,
+  marketStartAfter: null,
+  market: null, // { byPlayer, marketAvg, trackedMatches }
+  marketSeedVotes: [],
 };
 
 /* ------------------------------------------------------------------ */
@@ -139,6 +145,23 @@ export function ratingTone(value) {
 /** Insignia de nota: el color depende del valor. */
 export function rateBadge(value, extra = '') {
   return `<span class="rate rate--${ratingTone(value)} ${extra}">${rating(value)}</span>`;
+}
+
+/** Formato de valor de mercado: "€97M" (o "–" si no tiene valor). */
+export function moneyM(value) {
+  if (value === null || value === undefined || Number.isNaN(Number(value))) return '–';
+  return `€${Math.round(Number(value))}M`;
+}
+
+/** Insignia de variación de valor (↑ +5M / ↓ -7M / =). */
+export function marketDeltaBadge(delta, extra = '') {
+  if (delta === null || delta === undefined || Number.isNaN(Number(delta))) return '';
+  const rounded = Math.round(Number(delta));
+  if (rounded > 0) return `<span class="mdelta mdelta--up ${extra}">↑ +€${rounded}M</span>`;
+  if (rounded < 0) return `<span class="mdelta mdelta--down ${extra}">↓ -€${Math.abs(rounded)}M</span>`;
+  if (Number(delta) > 0.05) return `<span class="mdelta mdelta--up ${extra}">↑ +€${Number(delta).toFixed(1).replace('.', ',')}M</span>`;
+  if (Number(delta) < -0.05) return `<span class="mdelta mdelta--down ${extra}">↓ -€${Math.abs(Number(delta)).toFixed(1).replace('.', ',')}M</span>`;
+  return `<span class="mdelta mdelta--flat ${extra}">=</span>`;
 }
 
 const MONTHS = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];

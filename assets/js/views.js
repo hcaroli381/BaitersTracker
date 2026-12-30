@@ -8,6 +8,8 @@ import {
   rating2,
   ratingTone,
   rateBadge,
+  moneyM,
+  marketDeltaBadge,
   dateParts,
   longDate,
   shortDate,
@@ -26,7 +28,15 @@ import {
   voteOpensLabel,
   voteOpensDate,
 } from './core.js';
-import { hasMatchResult } from './rules.js';
+import {
+  hasMatchResult,
+  MARKET_MIN,
+  MARKET_MAX,
+  MARKET_QUICK_PICKS,
+  parseMarketInput,
+  aggregateSeedVotes,
+  teamMarketTotals,
+} from './rules.js';
 import { matchChronicle } from './chronicles.js';
 import {
   sortedBy,
@@ -38,6 +48,7 @@ import {
   playerById,
   castVote,
   castMvpTieVote,
+  castMarketSeedVote,
   loadCore,
 } from './data.js?v=papelera';
 
@@ -389,6 +400,7 @@ export async function home() {
 
   const html = `<div class="view">
     ${pageTitle('Vestuario')}
+    ${marketBanner()}
     ${todo}
     ${scorecard}
 
@@ -451,22 +463,33 @@ const SORTS = [
   { key: 'wins', label: 'Victorias', unit: 'victorias', dir: 'desc' },
   { key: 'rating', label: 'Nota media', unit: 'de media', dir: 'desc' },
   { key: 'goals_per_match', label: 'Goles por partido', unit: 'goles por partido', dir: 'desc' },
+  { key: 'value', label: 'Valor', unit: 'mercado', dir: 'desc', marketOnly: true },
 ];
+
+function visibleSorts() {
+  return SORTS.filter((s) => !s.marketOnly || state.marketEnabled);
+}
 
 function sortText(player, key) {
   const v = rawValue(player, key);
   if (v == null) return '–';
+  if (key === 'value') return moneyM(v);
   if (key === 'rating' || key === 'goals_per_match') return v.toFixed(2).replace('.', ',');
   return String(v);
 }
 
 function boardHTML(key, dir) {
-  const needsData = key === 'rating' || key === 'goals_per_match';
-  const rows = sortedBy(key, dir).filter((p) => p.stats?.played > 0 && (!needsData || rawValue(p, key) != null));
+  const needsData = key === 'rating' || key === 'goals_per_match' || key === 'value';
+  const rows = sortedBy(key, dir).filter((p) => {
+    if (key === 'value') return p.can_vote !== false && p.market != null;
+    return p.stats?.played > 0 && (!needsData || rawValue(p, key) != null);
+  });
   if (!rows.length) {
     return empty(
       'Todavía no hay datos',
-      'Aparecerán cuando haya partidos con resultado.'
+      key === 'value'
+        ? 'Cuando se fijen los valores de salida, aquí saldrá el mercado.'
+        : 'Aparecerán cuando haya partidos con resultado.'
     );
   }
 
@@ -510,12 +533,14 @@ function boardHTML(key, dir) {
 }
 
 export async function ranking() {
-  const first = SORTS[0];
+  const sorts = visibleSorts();
+  const first = sorts[0];
 
   const html = `<div class="view">
     ${pageTitle('Tabla', 'Todo el histórico del vestuario.')}
+    ${state.marketVotingOpen ? `<a class="todo todo--quiet" href="${href('mercado')}"><span class="todo__text"><b>Votación de valores abierta</b><span>Pon precio a tus compañeros (${MARKET_MIN}–${MARKET_MAX}M)</span></span><span class="btn btn--acid btn--sm">Votar</span></a>` : ''}
     <div class="seg" role="tablist" aria-label="Ordenar la tabla">
-      ${SORTS.map(
+      ${sorts.map(
         (s, i) => `<button class="seg__btn${i === 0 ? ' is-on' : ''}" type="button" role="tab"
           aria-selected="${i === 0}" data-sort="${s.key}" data-dir="${s.dir}">${esc(s.label)}</button>`
       ).join('')}
@@ -772,7 +797,8 @@ export async function matchView(id, showChronicle = false) {
 
     ${
       lineup.length
-        ? `<p class="hint hint--tap">Toca a un jugador para ${open ? 'votarle y ' : ''}ver qué nota le ha puesto cada uno.</p>
+        ? `${marketBalanceStrip(lineup)}
+           <p class="hint hint--tap">Toca a un jugador para ${open ? 'votarle y ' : ''}ver qué nota le ha puesto cada uno.</p>
            <div class="teams">
              ${teamBlock('A', lineup.filter((l) => l.startTeam === 'A'), summary.goals_a, detail)}
              ${teamBlock('B', lineup.filter((l) => l.startTeam === 'B'), summary.goals_b, detail)}
@@ -988,9 +1014,13 @@ export async function playerView(id) {
         <div class="phero__tags">
           ${p.shirt_number ? pill(`Dorsal ${pad2(p.shirt_number)}`) : ''}
           ${p.can_vote === false ? pill('Comodín') : ''}
+          ${state.marketEnabled && p.market ? `<span class="pill pill--acid">${esc(moneyM(p.market.displayValue))}</span>` : ''}
+          ${state.marketEnabled && p.market?.lastReason ? marketDeltaBadge(p.market.lastDelta) : ''}
         </div>
       </div>
     </header>
+
+    ${state.marketEnabled && p.market ? playerMarketSection(p.market) : ''}
 
     <div class="stats">
       ${stat(num(s.played, 0), 'Partidos')}
@@ -1081,11 +1111,16 @@ export async function squad() {
   const card = (p) => `<a class="scard" href="${href('jugador', p.id)}">
       <span class="scard__photo">${photoBlock(p)}${p.shirt_number ? `<span class="scard__num">${pad2(p.shirt_number)}</span>` : ''}</span>
       <b class="scard__name">${esc(p.name)}</b>
-      <span class="scard__stat">${esc(plural(p.stats?.goals ?? 0, 'gol', 'goles'))}${p.stats?.avg_rating != null ? `, nota ${esc(rating(p.stats.avg_rating))}` : ''}</span>
+      <span class="scard__stat">${esc([
+        state.marketEnabled && p.market ? moneyM(p.market.displayValue) : '',
+        plural(p.stats?.goals ?? 0, 'gol', 'goles'),
+        p.stats?.avg_rating != null ? `nota ${rating(p.stats.avg_rating)}` : '',
+      ].filter(Boolean).join(' · '))}</span>
     </a>`;
 
   const html = `<div class="view">
     ${pageTitle('Plantilla', plural(players.length, 'jugador', 'jugadores'))}
+    ${state.marketVotingOpen ? `<a class="todo todo--quiet" href="${href('mercado')}"><span class="todo__text"><b>Votación de valores abierta</b><span>Valora a tus compañeros entre €${MARKET_MIN}M y €${MARKET_MAX}M</span></span><span class="btn btn--acid btn--sm">Valorar</span></a>` : ''}
     ${players.length ? `<div class="squad">${players.map(card).join('')}</div>` : empty('Plantilla vacía', 'El admin añade a los jugadores desde Admin.')}
     ${
       inactive.length
@@ -1095,4 +1130,322 @@ export async function squad() {
   </div>`;
 
   return { html, mount() {} };
+}
+function marketBanner() {
+  if (!state.marketVotingOpen) return '';
+  const me = state.me ? playerById(state.me) : null;
+  if (!me || me.can_vote === false) {
+    return `<a class="todo todo--quiet" href="${href('mercado')}">
+      <span class="todo__text">
+        <b>Votación de valores abierta</b>
+        <span>${me ? 'Los comodines no votan en el mercado' : 'Elige quién eres para valorar a tus compañeros'}</span>
+      </span>
+      <span class="btn btn--ghost btn--sm">Ver</span>
+    </a>`;
+  }
+  const targets = state.players.filter(
+    (p) => p.active !== false && p.can_vote !== false && (p.id !== state.me || state.allowSelfVote)
+  );
+  const myCount = new Set(
+    state.marketSeedVotes.filter((v) => v.voter_id === state.me).map((v) => v.target_id)
+  ).size;
+  const left = Math.max(0, targets.length - myCount);
+  if (left > 0) {
+    return `<a class="todo" href="${href('mercado')}">
+      <span class="todo__text">
+        <b>${left === 1 ? 'Te falta 1 valoración' : `Te faltan ${left} valoraciones`}</b>
+        <span>Precio de salida entre €${MARKET_MIN}M y €${MARKET_MAX}M</span>
+      </span>
+      <span class="btn btn--acid btn--sm">Valorar</span>
+    </a>`;
+  }
+  return `<a class="todo todo--quiet" href="${href('mercado')}">
+    <span class="todo__text">
+      <b>Mercado inicial completado</b>
+      <span>Puedes editar tus valores mientras siga abierto</span>
+    </span>
+    <span class="btn btn--ghost btn--sm">Ver</span>
+  </a>`;
+}
+
+function marketBalanceStrip(lineup) {
+  if (!state.marketEnabled || !state.market?.byPlayer?.size) return '';
+  const totals = teamMarketTotals(lineup, state.market.byPlayer);
+  if (totals.countA === 0 && totals.countB === 0) return '';
+  const diff = totals.A - totals.B;
+  const totalSum = Math.max(1, totals.A + totals.B);
+  const pctA = Math.round((totals.A / totalSum) * 100);
+  const excluded = totals.excludedA + totals.excludedB;
+  const balanceText =
+    diff === 0
+      ? 'Equilibrado al millón'
+      : diff > 0
+        ? `${teamName('A')} +€${diff}M`
+        : `${teamName('B')} +€${Math.abs(diff)}M`;
+
+  return `<section class="mbal" aria-label="Balance de valor de los equipos">
+    <div class="mbal__head">
+      <span><b>${teamName('A')}</b> ${moneyM(totals.A)}</span>
+      <span class="mbal__diff">${esc(balanceText)}</span>
+      <span>${moneyM(totals.B)} <b>${teamName('B')}</b></span>
+    </div>
+    <div class="mbal__bar" role="img" aria-label="${esc(`${teamName('A')} ${pctA}% frente a ${teamName('B')} ${100 - pctA}%`)}">
+      <i style="width:${pctA}%"></i>
+    </div>
+    ${excluded ? `<p class="hint">Sin contar ${esc(plural(excluded, 'comodín', 'comodines'))} ni jugadores sin precio base.</p>` : ''}
+  </section>`;
+}
+
+function marketChartSVG(baseValue, history) {
+  const values = [baseValue, ...history.map((h) => Number(h.nextValue))];
+  const w = 600;
+  const h = 180;
+  const padX = 12;
+  const padY = 16;
+  const minV = Math.max(MARKET_MIN, Math.floor((Math.min(...values) - 8) / 5) * 5);
+  const maxV = Math.min(MARKET_MAX, Math.ceil((Math.max(...values) + 8) / 5) * 5);
+  const span = Math.max(10, maxV - minV);
+  const xs = (i) => padX + (i * (w - padX * 2)) / Math.max(values.length - 1, 1);
+  const ys = (v) => h - padY - ((v - minV) / span) * (h - padY * 2);
+
+  const coords = values.map((v, i) => [xs(i), ys(v)]);
+  const line = coords.map(([x, y], i) => `${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
+  const area = `${line} L${xs(values.length - 1).toFixed(1)},${h - padY} L${padX},${h - padY} Z`;
+  const midV = Math.round((minV + maxV) / 2);
+  const grid = [minV, midV, maxV]
+    .map((v) => `<line x1="${padX}" x2="${w - padX}" y1="${ys(v)}" y2="${ys(v)}" class="chart__grid"/>`)
+    .join('');
+
+  return `<svg class="chart__svg" viewBox="0 0 ${w} ${h}" role="img" aria-label="Evolución del valor de mercado">
+    ${grid}
+    <path class="chart__area" d="${area}"/>
+    <path class="chart__line" d="${line}"/>
+    ${coords.map(([x, y]) => `<circle class="chart__dot" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="4.5"/>`).join('')}
+  </svg>
+  <div class="chart__axis"><span>${moneyM(minV)}</span><span>${moneyM(maxV)}</span></div>`;
+}
+
+function formatPctTag(label, pct) {
+  if (!pct) return '';
+  const sign = pct > 0 ? '+' : '';
+  const tone = pct > 0 ? 'up' : 'down';
+  return `<span class="mtag mtag--${tone}">${esc(label)} ${sign}${Number(pct).toFixed(1).replace('.', ',')}%</span>`;
+}
+
+function playerMarketSection(m) {
+  const last = m.history.length ? m.history[m.history.length - 1] : null;
+  let breakdown = '';
+  if (last?.reason === 'partido' && last.breakdown) {
+    const b = last.breakdown;
+    const tags = [
+      formatPctTag(`Nota ${rating(last.score)} vs ${rating(last.expected)}`, b.rating),
+      last.streakMult && Math.abs(last.streakMult - 1) >= 0.05
+        ? `<span class="mtag">Racha ×${String(last.streakMult).replace('.', ',')}</span>`
+        : '',
+      formatPctTag('MVP', b.mvp),
+      formatPctTag(plural(last.goals, 'gol', 'goles'), b.goals),
+      formatPctTag('Resultado', b.result),
+      formatPctTag('Ajuste liga', b.drag),
+      b.capped ? '<span class="mtag">Tope partido</span>' : '',
+    ].filter(Boolean);
+    breakdown = `<div class="mtags">${tags.join('')}</div>`;
+  } else if (last?.reason === 'inactividad') {
+    breakdown = `<p class="hint">Bajó ${esc(moneyM(Math.abs(last.delta)))} por llevar ${esc(plural(last.missedStreak, 'partido', 'partidos'))} sin jugar.</p>`;
+  }
+
+  return `${section('Valor de mercado', `<span class="meta">Salida ${esc(moneyM(m.baseValue))}</span>`)}
+    <div class="mcard">
+      <div class="mcard__top">
+        <b class="mcard__val">${esc(moneyM(m.displayValue))}</b>
+        ${last ? marketDeltaBadge(last.delta) : '<span class="meta">Sin partidos aún</span>'}
+      </div>
+      ${breakdown}
+      ${
+        m.history.length >= 1
+          ? `<div class="chart chart--market">
+              ${marketChartSVG(m.baseValue, m.history)}
+            </div>`
+          : '<p class="hint">Cuando se cierre el próximo partido, aquí verás su evolución.</p>'
+      }
+    </div>`;
+}
+
+export async function marketView() {
+  const eligible = state.players.filter((p) => p.active !== false && p.can_vote !== false);
+  const me = state.me ? playerById(state.me) : null;
+  const canVote = Boolean(state.marketVotingOpen && me && me.can_vote !== false);
+
+  const myMap = new Map();
+  const byTarget = new Map();
+  state.marketSeedVotes.forEach((v) => {
+    const list = byTarget.get(v.target_id) || [];
+    list.push(Number(v.value_m));
+    byTarget.set(v.target_id, list);
+    if (state.me && v.voter_id === state.me) myMap.set(v.target_id, Number(v.value_m));
+  });
+
+  const rows = eligible
+    .map((p) => {
+      const votes = byTarget.get(p.id) || [];
+      const mine = myMap.get(p.id) ?? null;
+      const self = Boolean(state.me && p.id === state.me && !state.allowSelfVote);
+      const preview = state.marketEnabled && p.market ? p.market.displayValue : aggregateSeedVotes(votes);
+      const clickable = canVote && !self;
+      const sub = state.marketVotingOpen
+        ? `${plural(votes.length, 'voto', 'votos')}${mine != null ? ` · Tu valor: ${moneyM(mine)}` : self ? ' · No puedes votarte' : ''}`
+        : p.market
+          ? `Salida ${moneyM(p.market.baseValue)}`
+          : 'Sin precio fijado';
+
+      return `<li><button class="lrow" type="button" data-mplayer="${esc(p.id)}"${clickable ? '' : ' disabled'}>
+        ${avatar(p, 44)}
+        <span class="lrow__who">
+          <b class="lrow__name">${esc(p.name)}</b>
+          <span class="lrow__sub">${esc(sub)}</span>
+          ${clickable && mine == null ? '<span class="pill pill--acid">Falta tu valor</span>' : ''}
+        </span>
+        <span class="lrow__end">
+          <b class="mval">${esc(moneyM(state.marketVotingOpen ? (mine ?? null) : preview))}</b>
+          ${!state.marketVotingOpen && p.market?.lastReason ? marketDeltaBadge(p.market.lastDelta) : ''}
+        </span>
+      </button></li>`;
+    })
+    .join('');
+
+  const html = `<div class="view">
+    <a class="back" href="${href('ranking')}">Tabla</a>
+    ${pageTitle(
+      'Mercado',
+      state.marketVotingOpen
+        ? `Vota el valor de salida (€${MARKET_MIN}M–€${MARKET_MAX}M). Se calcula con media recortada para evitar troleos.`
+        : `Valor de mercado del vestuario (€${MARKET_MIN}M–€${MARKET_MAX}M).`
+    )}
+    ${
+      state.marketVotingOpen && !canVote
+        ? `<p class="notice">${me?.can_vote === false ? 'Los comodines no votan en el mercado.' : 'Elige quién eres para poder votar valores iniciales.'}</p>`
+        : ''
+    }
+    ${
+      !state.marketVotingOpen && !state.marketEnabled
+        ? empty('Mercado cerrado', 'El admin todavía no ha abierto la votación de valores iniciales.')
+        : `<ul class="lineup">${rows}</ul>`
+    }
+    <p class="hint">Los comodines no tienen valor de mercado por ahora. Los valores fluctúan al cerrar partidos según nota vs expectativa, racha, MVP, goles y resultado.</p>
+  </div>`;
+
+  return {
+    html,
+    mount(root) {
+      const refresh = async () => {
+        await loadCore();
+        const next = await marketView();
+        root.innerHTML = next.html;
+        next.mount(root);
+      };
+
+      root.querySelectorAll('[data-mplayer]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const player = playerById(btn.dataset.mplayer);
+          if (!player) return;
+          openMarketVoteSheet(player, myMap.get(player.id) ?? null, refresh);
+        });
+      });
+    },
+  };
+}
+
+/** Hoja móvil para escribir un valor entero entre 5 y 200M (sin botones + / -) + atajos rápidos. */
+export function openMarketValueSheet({ title, subtitle, initialValue, submitLabel, onSave }) {
+  const s = sheet({
+    title,
+    subtitle,
+    body: `<form class="mvote" id="mvoteForm" novalidate>
+      <label class="field__label" for="mvoteInput">Valor (€${MARKET_MIN}M – €${MARKET_MAX}M)</label>
+      <div class="mvote__field">
+        <input class="input mvote__input" id="mvoteInput" name="value" type="text"
+          inputmode="numeric" pattern="[0-9]*" maxlength="3" autocomplete="off"
+          placeholder="${MARKET_MIN}–${MARKET_MAX}" value="${initialValue != null ? esc(Math.round(initialValue)) : ''}">
+        <span class="mvote__unit" aria-hidden="true">M €</span>
+      </div>
+      <div class="mvote__chips" role="group" aria-label="Atajos de valor">
+        ${MARKET_QUICK_PICKS.map(
+          (v) => `<button class="mvote__chip" type="button" data-quick="${v}">${v}M</button>`
+        ).join('')}
+      </div>
+      <p class="formerr" id="mvoteErr" hidden></p>
+    </form>`,
+    actions: [
+      { id: 'cancel', label: 'Cancelar', variant: 'btn--ghost', onClick: () => s.close() },
+      { id: 'save', label: submitLabel, variant: 'btn--acid', onClick: () => handleSave() },
+    ],
+  });
+
+  const form = s.el.querySelector('#mvoteForm');
+  const input = s.el.querySelector('#mvoteInput');
+  const err = s.el.querySelector('#mvoteErr');
+  const saveBtn = s.action('save');
+
+  const syncChips = () => {
+    const val = parseMarketInput(input.value);
+    s.el.querySelectorAll('[data-quick]').forEach((chip) => {
+      chip.classList.toggle('is-on', Number(chip.dataset.quick) === val);
+    });
+    err.hidden = true;
+  };
+
+  input.addEventListener('input', () => {
+    input.value = input.value.replace(/[^\d]/g, '').slice(0, 3);
+    syncChips();
+  });
+
+  s.el.querySelectorAll('[data-quick]').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      input.value = chip.dataset.quick;
+      syncChips();
+      input.focus();
+    });
+  });
+
+  form.addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    handleSave();
+  });
+
+  async function handleSave() {
+    const parsed = parseMarketInput(input.value);
+    if (parsed == null) {
+      err.hidden = false;
+      err.textContent = `Escribe un número entero entre ${MARKET_MIN} y ${MARKET_MAX}.`;
+      input.focus();
+      return;
+    }
+    saveBtn.disabled = true;
+    saveBtn.textContent = 'Guardando…';
+    try {
+      await onSave(parsed);
+      s.close();
+    } catch (e) {
+      err.hidden = false;
+      err.textContent = errorMessage(e);
+      saveBtn.disabled = false;
+      saveBtn.textContent = submitLabel;
+    }
+  }
+
+  syncChips();
+  setTimeout(() => input.focus(), 60);
+}
+
+function openMarketVoteSheet(player, currentValue, refresh) {
+  openMarketValueSheet({
+    title: player.name,
+    subtitle: 'Precio de salida (puedes cambiarlo mientras siga abierto)',
+    initialValue: currentValue,
+    submitLabel: 'Guardar valor',
+    onSave: async (value) => {
+      await castMarketSeedVote(player.id, value);
+      toast(`${player.name}: ${moneyM(value)} guardado`, 'vote');
+      await refresh();
+    },
+  });
 }

@@ -780,3 +780,200 @@
   height: 14px;
   flex: none;
 }
+
+/* ---------------------------------------------------------------- */
+/* Valor de mercado                                                  */
+/* ---------------------------------------------------------------- */
+
+.mval {
+  font-family: var(--num);
+  font-size: 26px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.01em;
+  color: var(--text);
+}
+
+.mdelta {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
+.mdelta--up {
+  background: var(--acid-soft);
+  color: var(--acid);
+}
+
+.mdelta--down {
+  background: var(--bad-soft);
+  color: var(--bad);
+}
+
+.mdelta--flat {
+  background: var(--s2);
+  color: var(--dim);
+}
+
+.mbal {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: var(--r-m);
+  background: var(--s1);
+  border: 1px solid var(--line);
+  margin-bottom: 14px;
+}
+
+.mbal__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+  flex-wrap: wrap;
+}
+
+.mbal__diff {
+  color: var(--acid);
+  font-weight: 700;
+  font-size: 12px;
+}
+
+.mbal__bar {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--bone);
+  overflow: hidden;
+}
+
+.mbal__bar i {
+  display: block;
+  height: 100%;
+  background: var(--acid);
+  border-radius: 999px;
+  transition: width 260ms var(--ease);
+}
+
+.mcard {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border-radius: var(--r-m);
+  background: var(--s1);
+  border: 1px solid var(--line);
+  margin-bottom: 18px;
+}
+
+.mcard__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.mcard__val {
+  font-family: var(--num);
+  font-size: clamp(38px, 9vw, 52px);
+  font-weight: 800;
+  line-height: 0.95;
+  color: var(--acid);
+}
+
+.mtags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.mtag {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  background: var(--s2);
+  color: var(--dim);
+}
+
+.mtag--up {
+  background: var(--acid-soft);
+  color: var(--acid);
+}
+
+.mtag--down {
+  background: var(--bad-soft);
+  color: var(--bad);
+}
+
+.chart--market {
+  margin-top: 2px;
+}
+
+.mvote {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.mvote__field {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.mvote__input {
+  width: 100%;
+  padding-right: 54px;
+  font-family: var(--num);
+  font-size: 36px;
+  font-weight: 700;
+  line-height: 1.1;
+  text-align: left;
+  letter-spacing: 0.02em;
+}
+
+.mvote__unit {
+  position: absolute;
+  right: 14px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--dim);
+  pointer-events: none;
+}
+
+.mvote__chips {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.mvote__chip {
+  padding: 10px 4px;
+  border-radius: var(--r-s);
+  border: 1px solid var(--line);
+  background: var(--s2);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 140ms var(--ease), color 140ms var(--ease), border-color 140ms var(--ease);
+}
+
+.mvote__chip:hover,
+.mvote__chip:focus-visible {
+  border-color: var(--line-2);
+}
+
+.mvote__chip.is-on {
+  background: var(--acid);
+  color: var(--acid-ink);
+  border-color: var(--acid);
+}

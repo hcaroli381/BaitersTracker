@@ -4,6 +4,7 @@ import {
   pad2,
   num,
   rating,
+  moneyM,
   longDate,
   dateParts,
   dateTimeLabel,
@@ -24,7 +25,8 @@ import {
   localInputValue,
   localInputToISO,
 } from './core.js';
-import { hasMatchResult } from './rules.js';
+import { hasMatchResult, aggregateSeedVotes, teamMarketTotals, MARKET_MIN, MARKET_MAX } from './rules.js';
+import { openMarketValueSheet } from './views.js?v=goleadores';
 import { KEYS } from './config.js';
 import {
   adminRpc,
@@ -118,6 +120,7 @@ async function adminPanel() {
     <div class="seg seg--admin" role="tablist">
       <button class="seg__btn${tab === 'jugadores' ? ' is-on' : ''}" data-tab="jugadores" type="button">Jugadores</button>
       <button class="seg__btn${tab === 'partidos' ? ' is-on' : ''}" data-tab="partidos" type="button">Partidos</button>
+      <button class="seg__btn${tab === 'mercado' ? ' is-on' : ''}" data-tab="mercado" type="button">Mercado</button>
       <button class="seg__btn${tab === 'ajustes' ? ' is-on' : ''}" data-tab="ajustes" type="button">Ajustes</button>
     </div>
 
@@ -127,6 +130,8 @@ async function adminPanel() {
           ? playersTab(players)
           : tab === 'partidos'
           ? matchesTab(matches)
+          : tab === 'mercado'
+          ? marketTab(players)
           : settingsTab()
       }
     </section>
@@ -150,6 +155,7 @@ async function adminPanel() {
 
       if (tab === 'jugadores') mountPlayers(root);
       if (tab === 'partidos') mountMatches(root);
+      if (tab === 'mercado') mountMarketAdmin(root);
       if (tab === 'ajustes') mountSettings(root);
     },
   };
@@ -870,11 +876,21 @@ async function openLineup(match, opts = {}) {
       })
       .join('');
 
+    const segEntries = players
+      .map((p) => ({ player_id: p.id, team: idx.get(`${p.id}:${current}`)?.team }))
+      .filter((x) => x.team === 'A' || x.team === 'B');
+    const bal = state.marketEnabled && state.market?.byPlayer?.size
+      ? teamMarketTotals(segEntries, state.market.byPlayer)
+      : null;
+    const balText = bal && (bal.countA || bal.countB)
+      ? ` · ${teamName('A')} ${moneyM(bal.A)} vs ${teamName('B')} ${moneyM(bal.B)}`
+      : '';
+
     sheetBody.innerHTML = `
       ${tabs}
       ${askSplit ? askBlock() : ''}
       <div class="lineupTools">
-        <span class="meta">${total > 1 ? `Tramo ${current} de ${total}` : 'Sin cambios de equipo'}, ${plural(onPitch, 'jugador', 'jugadores')}${canEditGoals && hasMatchResult(summary) ? ` · Oscuros ${num(summary.goals_a, 0)}–${num(summary.goals_b, 0)} Claros` : ''}</span>
+        <span class="meta">${total > 1 ? `Tramo ${current} de ${total}` : 'Sin cambios de equipo'}, ${plural(onPitch, 'jugador', 'jugadores')}${canEditGoals && hasMatchResult(summary) ? ` · Oscuros ${num(summary.goals_a, 0)}–${num(summary.goals_b, 0)} Claros` : ''}${esc(balText)}</span>
         ${askSplit ? '' : `<button class="iconbtn" type="button" data-split>${total > 1 ? '¿Hubo otro cambio?' : '¿Hubo cambio de equipo?'}</button>`}
         ${total > 1 && !askSplit ? '<button class="iconbtn iconbtn--danger" type="button" data-undo title="Deshacer el último cambio de equipo">Deshacer cambio</button>' : ''}
       </div>
@@ -1059,6 +1075,181 @@ async function openLineup(match, opts = {}) {
       }
     }
   }
+}
+
+/* ------------------------------------------------------------------ */
+/* Mercado                                                             */
+/* ------------------------------------------------------------------ */
+
+function marketTab(players) {
+  const eligible = players.filter((p) => p.active !== false && p.can_vote !== false);
+  const byTarget = new Map();
+  state.marketSeedVotes.forEach((v) => {
+    const list = byTarget.get(v.target_id) || [];
+    list.push(Number(v.value_m));
+    byTarget.set(v.target_id, list);
+  });
+
+  const rows = eligible
+    .map((p) => {
+      const votes = byTarget.get(p.id) || [];
+      const suggested = aggregateSeedVotes(votes);
+      const base = p.base_value_m != null ? Number(p.base_value_m) : null;
+      const live = p.market?.displayValue ?? null;
+      const subParts = [
+        plural(votes.length, 'voto', 'votos'),
+        suggested != null ? `sugerido ${moneyM(suggested)}` : 'sin votos aún',
+        base != null ? `salida ${moneyM(base)}` : 'sin fijar',
+        live != null && live !== Math.round(base ?? -1) ? `actual ${moneyM(live)}` : '',
+      ].filter(Boolean);
+
+      return `<li class="adminrow">
+        <div class="adminrow__who">
+          <span class="adminrow__name">${esc(p.name)}</span>
+          <span class="adminrow__meta">${esc(subParts.join(' · '))}</span>
+        </div>
+        <div class="adminrow__actions">
+          <button class="iconbtn" type="button" data-set-base="${esc(p.id)}">${base != null ? moneyM(base) : 'Fijar'}</button>
+        </div>
+      </li>`;
+    })
+    .join('');
+
+  const includePast = !state.marketStartAfter;
+
+  return `<div class="adminform">
+      <h2 class="subhead">Control del mercado (€${MARKET_MIN}M–€${MARKET_MAX}M)</h2>
+      <p class="hint">Los comodines quedan fuera del mercado por ahora. Los valores fluctúan con expectativa según precio, racha, MVP, goles y resultado.</p>
+
+      <div class="switchrow">
+        <div>
+          <b>Activar valor de mercado</b>
+          <p class="hint">Muestra valores en Perfil, Plantilla, Tabla y balance de equipos en Partidos.</p>
+        </div>
+        <button class="switch ${state.marketEnabled ? 'is-on' : ''}" type="button" id="mktEnabled"
+          role="switch" aria-checked="${state.marketEnabled ? 'true' : 'false'}"><span></span></button>
+      </div>
+
+      <div class="switchrow">
+        <div>
+          <b>Votación inicial abierta</b>
+          <p class="hint">Permite que el vestuario vote el precio de salida de cada jugador (${MARKET_MIN}–${MARKET_MAX}M).</p>
+        </div>
+        <button class="switch ${state.marketVotingOpen ? 'is-on' : ''}" type="button" id="mktVoting"
+          role="switch" aria-checked="${state.marketVotingOpen ? 'true' : 'false'}"><span></span></button>
+      </div>
+
+      <div class="switchrow">
+        <div>
+          <b>Decaimiento por inactividad</b>
+          <p class="hint">Si faltas a más de 3 partidos seguidos, bajas un 1,5% por partido extra (suelo del 75%).</p>
+        </div>
+        <button class="switch ${state.marketDecayEnabled ? 'is-on' : ''}" type="button" id="mktDecay"
+          role="switch" aria-checked="${state.marketDecayEnabled ? 'true' : 'false'}"><span></span></button>
+      </div>
+
+      <div class="switchrow">
+        <div>
+          <b>Contar partidos cerrados anteriores</b>
+          <p class="hint">Por defecto solo cuentan los partidos posteriores a fijar precios. Actívalo solo si quieres recalcular histórico antiguo.</p>
+        </div>
+        <button class="switch ${includePast ? 'is-on' : ''}" type="button" id="mktPast"
+          role="switch" aria-checked="${includePast ? 'true' : 'false'}"><span></span></button>
+      </div>
+
+      <div class="adminform__row">
+        <button class="btn btn--acid" type="button" id="mktLock">Fijar precios votados</button>
+        <a class="btn btn--ghost" href="${href('mercado')}">Abrir vista Mercado</a>
+      </div>
+      ${state.marketStartAfter ? `<p class="hint">Fluctuación activa desde el ${esc(longDate(String(state.marketStartAfter).slice(0, 10)))}.</p>` : ''}
+    </div>
+
+    <div class="adminform">
+      <h2 class="subhead">Precios de salida por jugador</h2>
+      <p class="hint">Se aplica media recortada al 15% (≥5 votos) o mediana (&lt;5 votos). También puedes ajustar cualquiera a mano.</p>
+      <ul class="adminlist">${rows || '<li class="hint">No hay jugadores elegibles.</li>'}</ul>
+    </div>`;
+}
+
+function mountMarketAdmin(root) {
+  const pw = adminPassword();
+
+  const toggle = (sel, key, labelOn, labelOff) => {
+    root.querySelector(sel)?.addEventListener('click', async (ev) => {
+      const btn = ev.currentTarget;
+      const next = !(state[key] === true);
+      const args = { p_pw: pw };
+      if (key === 'marketEnabled') args.p_enabled = next;
+      if (key === 'marketVotingOpen') args.p_voting_open = next;
+      if (key === 'marketDecayEnabled') args.p_decay_enabled = next;
+      try {
+        await adminRpc('admin_set_market_settings', args);
+        await loadCore();
+        btn.classList.toggle('is-on', next);
+        btn.setAttribute('aria-checked', String(next));
+        toast(next ? labelOn : labelOff);
+        rerenderAdmin();
+      } catch (e) {
+        toast(errorMessage(e), 'error');
+      }
+    });
+  };
+
+  toggle('#mktEnabled', 'marketEnabled', 'Valor de mercado activado', 'Valor de mercado ocultado');
+  toggle('#mktVoting', 'marketVotingOpen', 'Votación inicial abierta', 'Votación inicial cerrada');
+  toggle('#mktDecay', 'marketDecayEnabled', 'Decaimiento por inactividad activado', 'Decaimiento por inactividad desactivado');
+
+  root.querySelector('#mktPast')?.addEventListener('click', async () => {
+    const nextIncludePast = Boolean(state.marketStartAfter);
+    try {
+      await adminRpc('admin_set_market_settings', {
+        p_pw: pw,
+        p_start_after: nextIncludePast ? null : new Date().toISOString(),
+        p_clear_start_after: nextIncludePast,
+      });
+      await loadCore();
+      toast(nextIncludePast ? 'Partidos cerrados anteriores incluidos' : 'Solo cuentan partidos desde hoy');
+      rerenderAdmin();
+    } catch (e) {
+      toast(errorMessage(e), 'error');
+    }
+  });
+
+  root.querySelector('#mktLock')?.addEventListener('click', () => {
+    confirmAction(
+      'Fijar precios votados',
+      'Se calculará el precio de salida de cada jugador con sus votos (media recortada/mediana), se cerrará la votación inicial y se activará el mercado.',
+      async () => {
+        try {
+          const count = await adminRpc('admin_lock_market_seeds', { p_pw: pw, p_only_missing: false });
+          await loadCore();
+          toast(`Precios fijados para ${plural(count || 0, 'jugador', 'jugadores')}`);
+          rerenderAdmin();
+        } catch (e) {
+          toast(errorMessage(e), 'error');
+        }
+      }
+    );
+  });
+
+  root.querySelectorAll('[data-set-base]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const player = playerById(btn.dataset.setBase);
+      if (!player) return;
+      openMarketValueSheet({
+        title: player.name,
+        subtitle: `Precio de salida manual (€${MARKET_MIN}M–€${MARKET_MAX}M)`,
+        initialValue: player.base_value_m != null ? Number(player.base_value_m) : null,
+        submitLabel: 'Guardar precio base',
+        onSave: async (value) => {
+          await adminRpc('admin_set_player_base_value', { p_pw: pw, p_player: player.id, p_value: value });
+          await loadCore();
+          toast(`${player.name}: salida fijada en ${moneyM(value)}`);
+          rerenderAdmin();
+        },
+      });
+    });
+  });
 }
 
 /* ------------------------------------------------------------------ */

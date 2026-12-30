@@ -34,6 +34,7 @@ const MIGRATIONS = [
   'supabase/migrations/20261109_09_free_claim.sql',
   'supabase/migrations/20261119_10_goal_window.sql',
   'supabase/migrations/20261119_11_recorded_results.sql',
+  'supabase/migrations/20261230_14_market_values.sql',
 ];
 
 const CHRONICLES = 'supabase/migrations/20261206_12_match_chronicles.sql';
@@ -1003,4 +1004,70 @@ test('un gol en propia suma al rival y no a los goles del jugador', async () => 
   } finally {
     await db.close();
   }
+});
+
+/* ------------------------------------------------------------------ */
+/* 5. Valor de mercado (migración 14)                                  */
+/* ------------------------------------------------------------------ */
+
+test('votación inicial de mercado: rango 5-200, sin autovoto, sin comodines y media recortada', async () => {
+  const db = await freshDb();
+  const names = ['P1', 'P2', 'P3', 'P4', 'P5', 'P6', 'Target'];
+  const ids = {};
+  for (const n of names) ids[n] = await addPlayer(db, n);
+  const comodin = await addPlayer(db, 'Comodin', { canVote: false });
+
+  await rejects(
+    db.query(`select public.cast_market_seed_vote($1,$2,50)`, ['tok-P1', ids.Target]),
+    /cerrada/
+  );
+
+  await db.query(`select public.admin_set_market_settings($1,true,true,true,null,false)`, [ADMIN]);
+
+  await rejects(
+    db.query(`select public.cast_market_seed_vote($1,$2,4)`, ['tok-P1', ids.Target]),
+    /5 y 200/
+  );
+  await rejects(
+    db.query(`select public.cast_market_seed_vote($1,$2,201)`, ['tok-P1', ids.Target]),
+    /5 y 200/
+  );
+  await rejects(
+    db.query(`select public.cast_market_seed_vote($1,$2,80)`, ['tok-Target', ids.Target]),
+    /ti mismo/
+  );
+  await rejects(
+    db.query(`select public.cast_market_seed_vote($1,$2,80)`, ['tok-Comodin', ids.Target]),
+    /comodines/
+  );
+  await rejects(
+    db.query(`select public.cast_market_seed_vote($1,$2,80)`, ['tok-P1', comodin]),
+    /comodines/
+  );
+
+  // 5 votos normales (~80M) + 1 troll (200M) -> recortada quita extremos y clava 80M
+  for (const [n, val] of [['P1', 78], ['P2', 80], ['P3', 82], ['P4', 80], ['P5', 5], ['P6', 200]]) {
+    await db.query(`select public.cast_market_seed_vote($1,$2,$3)`, [`tok-${n}`, ids.Target, val]);
+  }
+  // Editar voto permitido mientras la votación está abierta
+  await db.query(`select public.cast_market_seed_vote($1,$2,80)`, ['tok-P1', ids.Target]);
+
+  const locked = await db.query(`select public.admin_lock_market_seeds($1,false)`, [ADMIN]);
+  assert.equal(locked.rows[0].admin_lock_market_seeds, 1);
+
+  const targetRow = await db.query(
+    `select base_value_m, base_value_locked from public.players where id = $1`,
+    [ids.Target]
+  );
+  assert.equal(Number(targetRow.rows[0].base_value_m), 80.5);
+  assert.equal(targetRow.rows[0].base_value_locked, true);
+
+  const settingsRow = await db.query(
+    `select market_enabled, market_voting_open, market_start_after from public.settings where id = 1`
+  );
+  assert.equal(settingsRow.rows[0].market_enabled, true);
+  assert.equal(settingsRow.rows[0].market_voting_open, false);
+  assert.ok(settingsRow.rows[0].market_start_after != null);
+
+  await db.close();
 });

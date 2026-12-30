@@ -1,7 +1,7 @@
 import { isConfigured, getConfig } from './config.js';
 import { state, esc, pad2, photoBlock, avatar, toast, errorMessage, parseRoute, href } from './core.js';
 import { signIn, signOut, session, loadCore, whoAmI, claimPlayer, takenNumbers, playerById, subscribeLive } from './data.js?v=papelera';
-import { home, ranking, matches, matchView, playerView, squad } from './views.js?v=goleadores';
+import { home, ranking, matches, matchView, playerView, squad, marketView } from './views.js?v=goleadores';
 import { adminView } from './admin.js?v=papelera';
 
 const app = document.getElementById('app');
@@ -538,6 +538,7 @@ async function renderRoute({ animate = true, scroll = true, transition = false }
       a.dataset.nav === route.name ||
       (route.name === 'jugador' && a.dataset.nav === 'plantilla') ||
       (route.name === 'cronica' && a.dataset.nav === 'partidos') ||
+      (route.name === 'mercado' && a.dataset.nav === 'ranking') ||
       (route.name === 'inicio' && a.dataset.nav === 'inicio');
     a.classList.toggle('is-on', active);
     if (active) a.setAttribute('aria-current', 'page');
@@ -580,6 +581,9 @@ async function renderRoute({ animate = true, scroll = true, transition = false }
         break;
       case 'plantilla':
         view = await squad();
+        break;
+      case 'mercado':
+        view = await marketView();
         break;
       case 'admin':
         view = await adminView();

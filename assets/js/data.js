@@ -7,6 +7,7 @@ import {
   segmentCount,
   scoreFromAppearances,
   voteSummary,
+  computeMarketHistory,
 } from './rules.js?v=papelera';
 
 /* ------------------------------------------------------------------ */
@@ -65,12 +66,42 @@ export async function loadCore() {
 
   state.allowSelfVote = settings.data?.allow_self_vote === true;
   state.wildcardsPickable = settings.data?.wildcards_pickable === true;
+  state.marketEnabled = settings.data?.market_enabled === true;
+  state.marketVotingOpen = settings.data?.market_voting_open === true;
+  state.marketDecayEnabled = settings.data?.market_decay_enabled !== false;
+  state.marketStartAfter = settings.data?.market_start_after || null;
 
   const statsById = new Map((stats.data || []).map((s) => [s.id, s]));
   state.stats = stats.data || [];
   state.matches = matches.data || [];
+
+  let marketRows = [];
+  let mvpRows = [];
+  let seedVotes = [];
+
+  if (state.marketEnabled || state.marketVotingOpen) {
+    const [pmRes, mvpRes, seedRes] = await Promise.all([
+      sb().from('player_match').select('match_id, player_id, avg_score, votes, goals, wins, draws, losses'),
+      sb().from('match_mvp').select('match_id, mvp_player_id'),
+      sb().from('market_seed_votes').select('voter_id, target_id, value_m, updated_at'),
+    ]);
+    if (!pmRes.error) marketRows = pmRes.data || [];
+    if (!mvpRes.error) mvpRows = mvpRes.data || [];
+    if (!seedRes.error) seedVotes = seedRes.data || [];
+  }
+
+  state.marketSeedVotes = seedVotes;
+  state.market = computeMarketHistory(players.data || [], state.matches, marketRows, mvpRows, {
+    decayEnabled: state.marketDecayEnabled,
+    startAfter: state.marketStartAfter,
+  });
+
   state.players = (players.data || [])
-    .map((p) => decorate(p, statsById.get(p.id)))
+    .map((p) => {
+      const decorated = decorate(p, statsById.get(p.id));
+      decorated.market = state.market?.byPlayer.get(p.id) || null;
+      return decorated;
+    })
     .sort((a, b) => {
       const an = a.shirt_number ?? 999;
       const bn = b.shirt_number ?? 999;
@@ -103,6 +134,8 @@ export function rawValue(player, key) {
       return s.avg_rating == null ? null : Number(s.avg_rating);
     case 'goals_per_match':
       return s.played > 0 ? (s.goals ?? 0) / s.played : null;
+    case 'value':
+      return player.market ? Number(player.market.value) : null;
     default:
       return 0;
   }
@@ -344,6 +377,16 @@ export async function castMvpTieVote(matchId, targetId) {
   if (error) throw error;
 }
 
+/** Voto de valor de mercado inicial (entero 5 a 200M, sin comodines). */
+export async function castMarketSeedVote(targetId, value) {
+  const { error } = await sb().rpc('cast_market_seed_vote', {
+    p_token: deviceToken(),
+    p_target: targetId,
+    p_value: value,
+  });
+  if (error) throw error;
+}
+
 /* ------------------------------------------------------------------ */
 /* Administración                                                      */
 /* ------------------------------------------------------------------ */
@@ -422,7 +465,7 @@ export function subscribeLive(onChange) {
     timer = setTimeout(onChange, 400);
   };
   liveChannel = sb().channel('bt-live');
-  ['vote_activity', 'mvp_tie_votes', 'matches', 'appearances'].forEach((table) => {
+  ['vote_activity', 'mvp_tie_votes', 'matches', 'appearances', 'market_seed_votes'].forEach((table) => {
     liveChannel.on('postgres_changes', { event: '*', schema: 'public', table }, ping);
   });
   liveChannel.subscribe();
